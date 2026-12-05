@@ -165,8 +165,8 @@ namespace WRead {
         }
         SelectableTextBlock Block(string text, double size, FontFamily font) {
             return new SelectableTextBlock {
-                Text = text, FontSize = size, FontFamily = font, Foreground = B(pal.Ink), TextWrapping = TextWrapping.Wrap,
-                SelectionBrush = Faded(pal.Accent, .3), SelectionForegroundBrush = B(pal.Ink)
+                Text = text, FontSize = size, FontFamily = font, Foreground = B(pal.PageInk), TextWrapping = TextWrapping.Wrap,
+                SelectionBrush = Faded(pal.Accent, .3), SelectionForegroundBrush = B(pal.PageInk)
             };
         }
         // Keeps a page's text block in the lookup while it is on screen, with its search marks.
@@ -189,7 +189,7 @@ namespace WRead {
                 WriteableBitmap bitmap;
                 if (!pdfCache.TryGetValue(key, out bitmap)) {
                     var current = book;
-                    try { bitmap = await current.RenderPdf(n, pixels, pal.Ink, pal.Paper, pal.Dark); }
+                    try { bitmap = await current.RenderPdf(n, pixels, pal.PageInk, pal.Paper, pal.Night); }
                     catch (Exception ex) { holder.Child = new TextBlock { Text = Text.L("此页无法显示。", "This page cannot be shown. ") + ex.Message, Foreground = B(pal.Ink), Margin = new Thickness(20), TextWrapping = TextWrapping.Wrap }; return; }
                     if (current != book) return;
                     if (pdfCache.Count > 24) pdfCache.Clear();

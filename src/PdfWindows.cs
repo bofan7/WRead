@@ -15,6 +15,44 @@ namespace WRead {
         int PdfPageCount { get { return (int)Pdf.PageCount; } }
         async Task OpenPdf(string path) {
             Pdf = await WinRT.Wait(PdfDocument.LoadFromFileAsync(await WinRT.Wait(StorageFile.GetFileFromPathAsync(path))));
+            // Each page's text goes into Pages as it is read, so search and copying work as for other books.
+            int count = PdfPageCount;
+            layouts = new TaskCompletionSource<PdfPageLayout>[count];
+            for (int n = 0; n < count; n++) { Pages.Add(new LeafPage("", "", false)); layouts[n] = new TaskCompletionSource<PdfPageLayout>(); }
+            pdfText = Task.Run(() => ReadLayouts(path));
+        }
+
+        // Where each page's characters and pictures are (PdfText.cs). Windows.Data.Pdf only draws pages, so the
+        // file is read a second time in the background: pages that are asked for first, then the rest in order.
+        TaskCompletionSource<PdfPageLayout>[] layouts;
+        Task pdfText;
+        readonly List<int> wanted = new List<int>();
+        public Task<PdfPageLayout> PdfLayout(int n) {
+            lock (wanted) if (!layouts[n].Task.IsCompleted) wanted.Add(n);
+            return layouts[n].Task;
+        }
+        // Finishes once every page's text is in Pages.
+        public Task PdfTextRead { get { return pdfText ?? Task.FromResult(true); } }
+        // Whether any page has text; a scanned book without a text layer has none.
+        public bool PdfHasText { get { return Pages.Exists(p => p.Body.Length > 0); } }
+        void ReadLayouts(string path) {
+            PdfTextReader reader = null;
+            try { reader = PdfTextReader.Open(path); } catch (Exception) { }
+            int next = 0;
+            for (int left = layouts.Length; left > 0; left--) {
+                int n = -1;
+                lock (wanted) {
+                    while (wanted.Count > 0 && n < 0) {
+                        int asked = wanted[wanted.Count - 1]; wanted.RemoveAt(wanted.Count - 1);
+                        if (!layouts[asked].Task.IsCompleted) n = asked;
+                    }
+                }
+                if (n < 0) { while (layouts[next].Task.IsCompleted) next++; n = next; }
+                var layout = PdfPageLayout.Empty;
+                if (reader != null && n < reader.PageCount) { try { layout = reader.Layout(n); } catch (Exception) { } }
+                Pages[n].Body = layout.Text;
+                layouts[n].TrySetResult(layout);
+            }
         }
         public async Task<BitmapSource> RenderPdf(int index, int width) {
             using (var page = Pdf.GetPage((uint)index))

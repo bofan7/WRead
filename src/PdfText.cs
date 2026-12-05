@@ -13,6 +13,23 @@ namespace WRead {
     // the file itself: objects are found by scanning (which also copes with damaged cross-reference tables),
     // streams are inflated, standard encryption without an open password is undone, and text is mapped to
     // Unicode through each font's ToUnicode map, its CMap or its encoding.
+    // A PDF page's text as the reading view uses it: for selecting, copying and searching it over the drawn page.
+    // Positions are fractions of the page as shown (its crop box, turned by /Rotate), from 0,0 at the top left to 1,1.
+    public sealed class PdfPageLayout {
+        public static readonly PdfPageLayout Empty = new PdfPageLayout();
+        // The text in drawing order, a line break after each printed line.
+        public string Text = "";
+        // Left, top, right and bottom of each character of Text; NaN for spaces and line breaks added between pieces.
+        public float[] Boxes = new float[0];
+        // Where images are drawn, so recolouring the page for the theme can leave them as they are.
+        public List<PdfPicture> Pictures = new List<PdfPicture>();
+    }
+    public sealed class PdfPicture {
+        public double Left, Top, Right, Bottom;
+        // The image has a soft mask or colour key, so the paper shows through parts of its box.
+        public bool Transparent;
+    }
+
     public sealed class PdfTextReader {
         sealed class Ref { public int Num, Gen; }
         sealed class Name { public string Value; public override string ToString() { return Value; } }
@@ -34,8 +51,58 @@ namespace WRead {
             var r = new PdfTextReader(File.ReadAllBytes(path));
             return r.Pages();
         }
+        // A reader for one page at a time (Layout), for the reading view.
+        public static PdfTextReader Open(string path) {
+            var r = new PdfTextReader(File.ReadAllBytes(path));
+            r.Prepare();
+            return r;
+        }
+        List<Dictionary<string, object>> pageList;
+        public int PageCount { get { return pageList.Count; } }
 
         List<string> Pages() {
+            Prepare();
+            var result = new List<string>();
+            foreach (var page in pageList) {
+                var text = new PageText();
+                try {
+                    var resources = Get(page, "Resources") as Dictionary<string, object>;
+                    Run(ContentOf(Get(page, "Contents")), resources, Matrix.Identity, text, 0, null, null);
+                } catch (InvalidDataException) { throw; } catch (Exception) { }
+                result.Add(text.ToString());
+            }
+            return result;
+        }
+
+        // Where a page's characters and pictures are, as fractions of the page as shown.
+        public PdfPageLayout Layout(int index) {
+            var page = pageList[index];
+            var media = Box(page, "MediaBox") ?? new[] { 0.0, 0, 612, 792 };
+            var crop = Box(page, "CropBox");
+            if (crop != null) {
+                crop = new[] { Math.Max(crop[0], media[0]), Math.Max(crop[1], media[1]), Math.Min(crop[2], media[2]), Math.Min(crop[3], media[3]) };
+                if (crop[2] - crop[0] < 1 || crop[3] - crop[1] < 1) crop = null;
+            }
+            var box = crop ?? media;
+            object turn = Get(page, "Rotate");
+            int rotate = turn is double ? ((int)Math.Round((double)turn / 90) % 4 + 4) % 4 * 90 : 0;
+            var layout = new LayoutBuilder(box, rotate);
+            try {
+                var resources = Get(page, "Resources") as Dictionary<string, object>;
+                Run(ContentOf(Get(page, "Contents")), resources, Matrix.Identity, null, 0, null, layout);
+            } catch (Exception) { }
+            return layout.Finish();
+        }
+        // A rectangle [x1 y1 x2 y2] with its corners in order, or null.
+        double[] Box(Dictionary<string, object> d, string key) {
+            var list = Get(d, key) as List<object>;
+            if (list == null || list.Count < 4) return null;
+            var v = list.Take(4).Select(o => Num(Resolve(o))).ToArray();
+            var r = new[] { Math.Min(v[0], v[2]), Math.Min(v[1], v[3]), Math.Max(v[0], v[2]), Math.Max(v[1], v[3]) };
+            return r[2] - r[0] < 1 || r[3] - r[1] < 1 ? null : r;
+        }
+
+        void Prepare() {
             Scan();
             Dictionary<string, object> trailer = Trailer();
             object enc = trailer == null ? null : Get(trailer, "Encrypt");
@@ -55,16 +122,7 @@ namespace WRead {
             if (root == null) throw new InvalidDataException(Lang.L("无法读取这个 PDF 文件。", "This PDF file cannot be read."));
             var pages = new List<Dictionary<string, object>>();
             CollectPages(Get(root, "Pages") as Dictionary<string, object>, null, pages, 0);
-            var result = new List<string>();
-            foreach (var page in pages) {
-                var text = new PageText();
-                try {
-                    var resources = Get(page, "Resources") as Dictionary<string, object>;
-                    Run(ContentOf(Get(page, "Contents")), resources, Matrix.Identity, text, 0);
-                } catch (InvalidDataException) { throw; } catch (Exception) { }
-                result.Add(text.ToString());
-            }
-            return result;
+            pageList = pages;
         }
 
         // ---------- Finding objects ----------
@@ -296,16 +354,22 @@ namespace WRead {
             return o.ToArray();
         }
 
+        // Page attributes a page takes from the page tree above it when it does not have its own.
+        static readonly string[] Inherited = { "Resources", "MediaBox", "CropBox", "Rotate" };
         void CollectPages(Dictionary<string, object> node, Dictionary<string, object> inherited, List<Dictionary<string, object>> pages, int depth) {
             if (node == null || depth > 64 || pages.Count > 20000) return;
-            var resources = Get(node, "Resources") as Dictionary<string, object> ?? inherited;
+            var mine = new Dictionary<string, object>();
+            foreach (string key in Inherited) {
+                object v = node.ContainsKey(key) ? node[key] : inherited != null && inherited.ContainsKey(key) ? inherited[key] : null;
+                if (v != null) mine[key] = v;
+            }
             var kids = Get(node, "Kids") as List<object>;
             if (kids == null || NameOf(Get(node, "Type")) == "Page") {
-                if (!node.ContainsKey("Resources") && resources != null) node["Resources"] = resources;
+                foreach (var kv in mine) if (!node.ContainsKey(kv.Key)) node[kv.Key] = kv.Value;
                 pages.Add(node);
                 return;
             }
-            foreach (object k in kids) CollectPages(Resolve(k) as Dictionary<string, object>, resources, pages, depth + 1);
+            foreach (object k in kids) CollectPages(Resolve(k) as Dictionary<string, object>, mine, pages, depth + 1);
         }
 
         byte[] ContentOf(object contents) {
@@ -498,25 +562,46 @@ namespace WRead {
             }
         }
 
-        void Run(byte[] content, Dictionary<string, object> resources, Matrix ctm, PageText output, int depth) {
+        // Interprets a content stream: text goes to output (for conversion) and, with positions, to layout (for
+        // reading), which also gets the pictures. clip is the clipping area as a box on the shown page, or null.
+        void Run(byte[] content, Dictionary<string, object> resources, Matrix ctm, PageText output, int depth, double[] clip, LayoutBuilder layout) {
             if (content == null || content.Length == 0 || depth > 8) return;
             var fonts = Get(resources, "Font") as Dictionary<string, object>;
             var xobjects = Get(resources, "XObject") as Dictionary<string, object>;
             var lex = new Lexer(content, 0);
             var args = new List<object>();
             var stack = new Stack<Matrix>();
+            var clips = new Stack<double[]>();
             Matrix tm = Matrix.Identity, tlm = Matrix.Identity;
             Font font = null;
             double size = 10, tc = 0, tw = 0, th = 1, tl = 0, rise = 0;
+            // The path being built, as a box on the shown page, and whether it will become the clipping path.
+            double[] path = null;
+            bool clipping = false;
             int guard = 0;
             while (!lex.AtEnd && guard++ < 5000000) {
                 object t = lex.Next();
                 var op = t as Operator;
                 if (op == null) { args.Add(t); continue; }
                 switch (op.Value) {
-                    case "q": stack.Push(ctm); break;
-                    case "Q": if (stack.Count > 0) ctm = stack.Pop(); break;
+                    case "q": stack.Push(ctm); clips.Push(clip); break;
+                    case "Q": if (stack.Count > 0) { ctm = stack.Pop(); clip = clips.Pop(); } break;
                     case "cm": if (args.Count >= 6) ctm = M(args).Times(ctm); break;
+                    case "re": case "m": case "l": case "c": case "v": case "y":
+                        if (layout != null) {
+                            var p = args.Select(a => Num(a)).ToList();
+                            if (op.Value == "re" && p.Count >= 4) {
+                                double x = p[p.Count - 4], y = p[p.Count - 3], w = p[p.Count - 2], h = p[p.Count - 1];
+                                p = new List<double> { x, y, x + w, y, x, y + h, x + w, y + h };
+                            }
+                            for (int i = 0; i + 1 < p.Count; i += 2) path = layout.Extend(path, ctm, p[i], p[i + 1]);
+                        }
+                        break;
+                    case "W": case "W*": clipping = true; break;
+                    case "n": case "f": case "F": case "f*": case "S": case "s": case "B": case "B*": case "b": case "b*":
+                        if (clipping && path != null) clip = LayoutBuilder.Intersect(clip, path);
+                        path = null; clipping = false;
+                        break;
                     case "BT": tm = tlm = Matrix.Identity; break;
                     case "Tf":
                         if (args.Count >= 2) { font = FontFor(fonts, NameOf(args[args.Count - 2])); size = Num(args[args.Count - 1]); }
@@ -551,30 +636,148 @@ namespace WRead {
                             var str = item as PdfString;
                             if (str == null) continue;
                             foreach (var code in font.Codes(str.Bytes)) {
-                                piece.Append(font.Text(code));
+                                string glyph = font.Text(code);
+                                piece.Append(glyph);
+                                if (layout != null) layout.Glyph(glyph, Matrix.Of(size * th, 0, 0, size, 0, rise).Times(tm).Times(ctm), font.Width(code) / 1000);
                                 double w = font.Width(code) / 1000 * size;
                                 double advance = (w + tc + (code == 32 && font.Simple ? tw : 0)) * th;
                                 tm = Matrix.Of(1, 0, 0, 1, advance, 0).Times(tm);
                             }
                         }
                         Matrix endM = Matrix.Of(size * th, 0, 0, size, 0, rise).Times(tm).Times(ctm);
-                        output.Add(piece.ToString(), startX, startY, endM.E, scale);
+                        if (output != null) output.Add(piece.ToString(), startX, startY, endM.E, scale);
                         break;
                     }
                     case "Do": {
                         var x = Get(xobjects, args.Count > 0 ? NameOf(args[args.Count - 1]) ?? "" : "") as PdfStream;
-                        if (x != null && NameOf(Get(x.Dict, "Subtype")) == "Form") {
+                        string subtype = x == null ? null : NameOf(Get(x.Dict, "Subtype"));
+                        if (subtype == "Form") {
                             var matrix = Get(x.Dict, "Matrix") as List<object>;
                             Matrix m = matrix != null && matrix.Count >= 6 ? M(matrix) : Matrix.Identity;
                             byte[] body;
                             try { body = Decode(x); } catch (Exception) { break; }
-                            Run(body, Get(x.Dict, "Resources") as Dictionary<string, object> ?? resources, m.Times(ctm), output, depth + 1);
+                            // A form draws only inside its bounding box.
+                            double[] inner = clip;
+                            var bbox = Box(x.Dict, "BBox");
+                            if (layout != null && bbox != null) {
+                                double[] area = null;
+                                foreach (var corner in new[] { new[] { bbox[0], bbox[1] }, new[] { bbox[2], bbox[1] }, new[] { bbox[0], bbox[3] }, new[] { bbox[2], bbox[3] } })
+                                    area = layout.Extend(area, m.Times(ctm), corner[0], corner[1]);
+                                inner = LayoutBuilder.Intersect(clip, area);
+                            }
+                            Run(body, Get(x.Dict, "Resources") as Dictionary<string, object> ?? resources, m.Times(ctm), output, depth + 1, inner, layout);
+                        } else if (subtype == "Image" && layout != null) {
+                            // A stencil mask paints in the fill colour, like text, so it is not a picture.
+                            if (Get(x.Dict, "ImageMask") is bool && (bool)Get(x.Dict, "ImageMask")) break;
+                            layout.Picture(ctm, clip, x.Dict.ContainsKey("SMask") || x.Dict.ContainsKey("Mask"));
                         }
                         break;
                     }
-                    case "BI": lex.SkipInlineImage(); break;
+                    case "BI": {
+                        // An inline image: its entries up to ID, then its data up to EI.
+                        bool stencil = false;
+                        string key = null;
+                        while (!lex.AtEnd) {
+                            object entry = lex.Next();
+                            var word = entry as Operator;
+                            if (word != null) { if (word.Value == "ID") break; continue; }
+                            if (key == null && entry is Name) { key = ((Name)entry).Value; continue; }
+                            if ((key == "IM" || key == "ImageMask") && entry is bool) stencil = (bool)entry;
+                            key = null;
+                        }
+                        lex.SkipInlineImage();
+                        if (layout != null && !stencil) layout.Picture(ctm, clip, false);
+                        break;
+                    }
                 }
                 args.Clear();
+            }
+        }
+
+        // Collects a page's characters and pictures for the reading view (PdfPageLayout).
+        sealed class LayoutBuilder {
+            readonly double left, top, width, height;
+            readonly int rotate;
+            readonly StringBuilder text = new StringBuilder();
+            readonly List<float> boxes = new List<float>();
+            readonly List<PdfPicture> pictures = new List<PdfPicture>();
+            // The line being read: its direction, where its last glyph ended (in page space) and its font size.
+            bool inLine;
+            double dirX, dirY, endX, endY, lineSize;
+            public LayoutBuilder(double[] box, int rotation) {
+                left = box[0]; top = box[3]; width = box[2] - box[0]; height = box[3] - box[1]; rotate = rotation;
+            }
+
+            // A point in page space as fractions of the page as shown, after /Rotate turns it clockwise.
+            void Shown(double x, double y, out double fx, out double fy) {
+                double u = (x - left) / width, v = (top - y) / height;
+                switch (rotate) {
+                    case 90: fx = 1 - v; fy = u; break;
+                    case 180: fx = 1 - u; fy = 1 - v; break;
+                    case 270: fx = v; fy = 1 - u; break;
+                    default: fx = u; fy = v; break;
+                }
+            }
+            // The box (left, top, right, bottom on the shown page) grown to take in point x, y of the space m maps from.
+            public double[] Extend(double[] box, Matrix m, double x, double y) {
+                double fx, fy;
+                Shown(x * m.A + y * m.C + m.E, x * m.B + y * m.D + m.F, out fx, out fy);
+                if (box == null) return new[] { fx, fy, fx, fy };
+                return new[] { Math.Min(box[0], fx), Math.Min(box[1], fy), Math.Max(box[2], fx), Math.Max(box[3], fy) };
+            }
+            public static double[] Intersect(double[] a, double[] b) {
+                if (a == null) return b;
+                if (b == null) return a;
+                return new[] { Math.Max(a[0], b[0]), Math.Max(a[1], b[1]), Math.Min(a[2], b[2]), Math.Min(a[3], b[3]) };
+            }
+
+            // An image drawn in the unit square that m maps to the page, cut to the clipping area.
+            public void Picture(Matrix m, double[] clip, bool transparent) {
+                double[] box = null;
+                foreach (var corner in new[] { new[] { 0.0, 0 }, new[] { 1.0, 0 }, new[] { 0.0, 1 }, new[] { 1.0, 1 } }) box = Extend(box, m, corner[0], corner[1]);
+                box = Intersect(Intersect(box, clip), new[] { 0.0, 0, 1, 1 });
+                if (box[2] - box[0] < 1e-4 || box[3] - box[1] < 1e-4 || pictures.Count >= 2000) return;
+                pictures.Add(new PdfPicture { Left = box[0], Top = box[1], Right = box[2], Bottom = box[3], Transparent = transparent });
+            }
+
+            // One glyph: its text, the matrix from glyph space (1 unit = the font size) to page space, and its width in glyph space.
+            public void Glyph(string s, Matrix trm, double em) {
+                double size = Math.Sqrt(trm.C * trm.C + trm.D * trm.D), length = Math.Sqrt(trm.A * trm.A + trm.B * trm.B);
+                if (size < 1e-6 || length < 1e-6) return;
+                if (em <= 0) em = .5;
+                double ux = trm.A / length, uy = trm.B / length;
+                double ox = trm.E, oy = trm.F;
+                if (s.Any(ch => ch < 32 || ch == '\uFFFD')) s = new string(s.Where(ch => ch >= 32 && ch != '\uFFFD').ToArray());
+                if (inLine) {
+                    double rx = ox - endX, ry = oy - endY, along = rx * dirX + ry * dirY, across = Math.Abs(rx * dirY - ry * dirX);
+                    double scale = Math.Max(size, lineSize);
+                    bool sameWay = ux * dirX + uy * dirY > .99;
+                    if (!sameWay || across > scale * .5 || along < -scale * 1.5) {
+                        if (text.Length > 0 && text[text.Length - 1] != '\n') Add('\n', null);
+                    } else if (s.Length > 0 && text.Length > 0) {
+                        char last = text[text.Length - 1];
+                        if (last != ' ' && last != '\n' && s[0] != ' ' && (along > scale * 1.5 || along > scale * .25 && (last < 0x2E80 || s[0] < 0x2E80))) Add(' ', null);
+                    }
+                }
+                // The glyph's box: from a little below the baseline to about the cap height, split evenly between its characters.
+                for (int k = 0; k < s.Length; k++) {
+                    double from = em * k / s.Length, to = em * (k + 1) / s.Length;
+                    double[] box = null;
+                    foreach (var corner in new[] { new[] { from, -.22 }, new[] { to, -.22 }, new[] { from, .88 }, new[] { to, .88 } }) box = Extend(box, trm, corner[0], corner[1]);
+                    Add(s[k], box);
+                }
+                inLine = true; dirX = ux; dirY = uy; lineSize = size;
+                endX = ox + trm.A * em; endY = oy + trm.B * em;
+            }
+            void Add(char c, double[] box) {
+                text.Append(c);
+                if (box == null) { for (int i = 0; i < 4; i++) boxes.Add(float.NaN); }
+                else foreach (double v in box) boxes.Add((float)v);
+            }
+
+            public PdfPageLayout Finish() {
+                if (text.Length > 0 && text[text.Length - 1] == '\n') { text.Length--; boxes.RemoveRange(boxes.Count - 4, 4); }
+                return new PdfPageLayout { Text = text.ToString(), Boxes = boxes.ToArray(), Pictures = pictures };
             }
         }
         static double Num(object o) { return o is double ? (double)o : 0; }

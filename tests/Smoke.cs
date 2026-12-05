@@ -300,7 +300,8 @@ class Smoke {
         r.UI<TextBox>("InkHex").Text="oops";Fire(r.UI<Button>("ApplyColors"));
         Check(r.UI<TextBlock>("ColorError").Visibility==Visibility.Visible && prefs.TextColors[2]=="#FFFFFF","invalid color preserves saved value");
         await r.Load(Path.Combine(dir,"book.pdf"));Layout(root,1320,775);
-        Func<Image> pdfImage=()=>((Canvas)pages.Children[0]).Children.OfType<Border>().Select(x=>x.Child as Image).FirstOrDefault(x=>x!=null);
+        // A drawn PDF page holds its picture and, over it, the page's text layer.
+        Func<Image> pdfImage=()=>((Canvas)pages.Children[0]).Children.OfType<Border>().Select(x=>x.Child is Grid?((Grid)x.Child).Children.OfType<Image>().FirstOrDefault():null).FirstOrDefault(x=>x!=null);
         var timer=Stopwatch.StartNew();
         while(pdfImage()==null && timer.ElapsedMilliseconds<8000){await Task.Delay(60);Layout(root,1320,775);}
         Check(pdfImage()!=null,"PDF visible in continuous reader");

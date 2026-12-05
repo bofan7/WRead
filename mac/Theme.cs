@@ -4,31 +4,26 @@ using System.Linq;
 using Avalonia.Media;
 
 namespace WRead {
-    // The same three reading themes as the Windows app.
+    // The same three reading themes as the Windows app, from the shared ThemeColors (src/ThemeColors.cs):
+    // custom paper and text colours are used on the page, and the rest of the window is worked out from them.
     public sealed class Palette {
         public Color Surface, Ink, Muted, Line, Accent, Tint, Well, Desk, Paper;
-        public bool Dark;
+        public Color PageInk; // the reader's text colour for pages; Ink is the interface text
+        public bool Dark;     // dark paper: the window uses the dark variant
+        public bool Night;    // the night theme, whose PDF pages are drawn in greys
         static Color C(string hex) { return Color.Parse(hex); }
-        // Surface, Ink, Muted, Line, Accent, Tint, Well, Desk, Paper
-        static readonly string[][] Values = {
-            new[] {"#FBF8F4","#2B2023","#76696B","#E7DDD8","#6F212B","#F4E4E3","#F3EDE8","#EDE6E0","#FFFDFA"},
-            new[] {"#FBF4E7","#3A2A24","#7C6A5A","#E8D9C3","#7A2832","#F2DFD3","#F4EADA","#ECE1CE","#FDF3E0"},
-            new[] {"#242A26","#D8D8C7","#ACB5A7","#414A40","#BCD3A9","#354837","#303830","#1C211D","#2B302B"}
-        };
         public static Palette For(Preferences pref) {
             int t = Math.Max(0, Math.Min(2, pref.Theme));
-            var v = Values[t];
-            var p = new Palette {
-                Surface = C(v[0]), Ink = C(v[1]), Muted = C(v[2]), Line = C(v[3]), Accent = C(v[4]),
-                Tint = C(v[5]), Well = C(v[6]), Desk = C(v[7]), Paper = C(v[8]), Dark = t == 2
+            string paper = pref.PaperColors != null && pref.PaperColors.Length > t ? pref.PaperColors[t] : null;
+            string ink = pref.TextColors != null && pref.TextColors.Length > t ? pref.TextColors[t] : null;
+            var c = ThemeColors.For(t, paper, ink);
+            return new Palette {
+                Surface = C(c.Surface), Ink = C(c.Ink), Muted = C(c.Muted), Line = C(c.Line), Accent = C(c.Accent),
+                Tint = C(c.Tint), Well = C(c.Well), Desk = C(c.Desk), Paper = C(c.Paper), PageInk = C(c.PageInk),
+                Dark = c.Dark, Night = t == 2
             };
-            // Custom paper and text colours from the settings, as on Windows.
-            Color custom;
-            if (pref.PaperColors != null && pref.PaperColors.Length > t && Color.TryParse(pref.PaperColors[t] ?? "", out custom)) p.Paper = custom;
-            if (pref.TextColors != null && pref.TextColors.Length > t && Color.TryParse(pref.TextColors[t] ?? "", out custom)) p.Ink = custom;
-            return p;
         }
-        public static Color Swatch(int theme, bool paper) { return C(Values[theme][paper ? 8 : 1]); }
+        public static Color Swatch(int theme, bool paper) { return C(ThemeColors.Presets[theme][paper ? 8 : 1]); }
         public static IBrush B(Color c) { return new SolidColorBrush(c); }
     }
 

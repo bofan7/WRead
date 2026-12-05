@@ -24,6 +24,8 @@ namespace WRead {
     // Where each paragraph of a page's plain text sits in its FlowDocument: the runs holding its text,
     // with their start within the paragraph. Formulas and line breaks take text positions but have no run.
     public sealed class RichPageMap {
+        // Length of the page's plain text (RichText.Plain).
+        public int Length;
         public readonly List<int> Starts = new List<int>();
         public readonly List<List<KeyValuePair<Run, int>>> Runs = new List<List<KeyValuePair<Run, int>>>();
         public readonly List<TextElement> Elements = new List<TextElement>();
@@ -78,6 +80,7 @@ namespace WRead {
             var map = new RichPageMap();
             var builder = new Builder(st, map, cjk, doc);
             foreach (var b in blocks) builder.Add(b);
+            map.Length = Math.Max(0, builder.Offset - 1);
             page.Document = doc;
             page.Map = map;
             return page;
@@ -91,6 +94,8 @@ namespace WRead {
             int offset;
             readonly List<KeyValuePair<int, List>> lists = new List<KeyValuePair<int, List>>();
             public Builder(RichStyle style, RichPageMap m, bool chinese, FlowDocument d) { st = style; map = m; cjk = chinese; doc = d; }
+            // Plain-text position after the last paragraph, counting the line break that would follow it.
+            public int Offset { get { return offset; } }
 
             void Blocks(Block b) { doc.Blocks.Add(b); }
 
@@ -340,6 +345,40 @@ namespace WRead {
         // Forgets decoded pictures, for example when the book is closed.
         public static void ForgetPictures() { decoded.Clear(); }
 
+        // ---------- Positions in the page's plain text, for selecting across pages ----------
+        public static int Length(RichPage page) { return page.Map == null ? 0 : page.Map.Length; }
+        // The plain-text offset of a position in the page. Runs are in reading order, so the first run after the
+        // position ends the search; a position between runs (in a formula or between paragraphs) takes the end of the one before.
+        public static int Offset(RichPage page, TextPointer at) {
+            var map = page.Map;
+            if (map == null || at == null) return 0;
+            int before = 0;
+            for (int p = 0; p < map.Runs.Count; p++)
+                foreach (var pair in map.Runs[p]) {
+                    var run = pair.Key;
+                    if (run.ContentStart.CompareTo(at) > 0) return before;
+                    int start = map.Starts[p] + pair.Value;
+                    if (run.ContentEnd.CompareTo(at) >= 0) return start + Math.Max(0, Math.Min(run.Text.Length, run.ContentStart.GetOffsetToPosition(at)));
+                    before = start + run.Text.Length;
+                }
+            return before;
+        }
+        // The plain-text offset nearest a point in the page's coordinates.
+        public static int OffsetAt(RichPage page, Point p) { return Offset(page, page.GetPositionFromPoint(p, true)); }
+        // Rectangles of characters from to to, which may cover several paragraphs, relative to the page box.
+        public static List<Rect> RangeRects(RichPage page, int from, int to) {
+            var rects = new List<Rect>();
+            var map = page.Map;
+            if (map == null) return rects;
+            for (int p = 0; p < map.Starts.Count; p++) {
+                int start = map.Starts[p], end = p + 1 < map.Starts.Count ? map.Starts[p + 1] - 1 : map.Length;
+                int s = Math.Max(from, start), e = Math.Min(to, end);
+                if (e > s) rects.AddRange(Rects(page, s, e - s));
+                if (start >= to) break;
+            }
+            return rects;
+        }
+
         // ---------- Search marks ----------
         // Rectangles of characters start to end of the page's plain text, relative to the page box.
         public static List<Rect> Rects(RichPage page, int start, int length) {
@@ -408,6 +447,38 @@ namespace WRead {
         protected override void OnRender(DrawingContext dc) {
             foreach (var r in All) { var g = r; g.Inflate(1.5, 0); dc.DrawRoundedRectangle(others, null, g, 2, 2); }
             foreach (var r in Current) { var g = r; g.Inflate(1.5, 0); dc.DrawRoundedRectangle(current, outline, g, 2, 2); }
+        }
+    }
+
+    // Paints a formatted page's part of a selection that runs across pages (PageSelection).
+    public sealed class RichSelectionMarks : System.Windows.Documents.Adorner {
+        readonly Brush fill;
+        List<Rect> rects = new List<Rect>();
+        public int Start { get; private set; }
+        public int End { get; private set; }
+        RichSelectionMarks(UIElement adorned, Brush accent) : base(adorned) {
+            IsHitTestVisible = false;
+            var b = accent.CloneCurrentValue(); b.Opacity = .3; b.Freeze(); fill = b;
+        }
+        public static RichSelectionMarks Of(UIElement element) {
+            var layer = AdornerLayer.GetAdornerLayer(element);
+            var existing = layer == null ? null : layer.GetAdorners(element);
+            return existing == null ? null : existing.OfType<RichSelectionMarks>().FirstOrDefault();
+        }
+        // Shows characters start to end of the page's plain text as selected, or removes the marks when the range is empty.
+        public static void Set(RichPage page, int start, int end, Brush accent) {
+            var layer = AdornerLayer.GetAdornerLayer(page);
+            if (layer == null) return;
+            var marks = Of(page);
+            if (end <= start) { if (marks != null) layer.Remove(marks); return; }
+            if (marks == null) { marks = new RichSelectionMarks(page, accent); layer.Add(marks); }
+            else if (marks.Start == start && marks.End == end) return;
+            marks.Start = start; marks.End = end;
+            marks.rects = RichView.RangeRects(page, start, end);
+            marks.InvalidateVisual();
+        }
+        protected override void OnRender(DrawingContext dc) {
+            foreach (var r in rects) dc.DrawRectangle(fill, null, r);
         }
     }
 }

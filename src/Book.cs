@@ -114,10 +114,10 @@ namespace WRead {
             if (page.Count > 0 || first) Pages.Add(new LeafPage(chapter.Heading, page, first));
         }
         // Case-insensitive matches in reading order: a page's chapter title (shown on its first page) before its text.
-        // PDF pages are drawn as images, so there is no text to search.
+        // A PDF's pages have the text read from the file (PdfText.cs), and no titles.
         public List<SearchHit> Find(string query, int max) {
             var hits = new List<SearchHit>();
-            if (IsPdf || string.IsNullOrEmpty(query)) return hits;
+            if (string.IsNullOrEmpty(query)) return hits;
             for (int n = 0; n < Pages.Count && hits.Count < max; n++) {
                 if (Pages[n].StartsChapter) Scan(hits, n, true, Pages[n].Heading, query, max);
                 Scan(hits, n, false, Pages[n].Body, query, max);
@@ -142,9 +142,10 @@ namespace WRead {
             int chapter = -1;
             foreach (var hit in hits) {
                 int first = hit.Page;
-                while (first > 0 && !Pages[first].StartsChapter) first--;
+                // PDF matches are grouped by page.
+                if (!IsPdf) while (first > 0 && !Pages[first].StartsChapter) first--;
                 var result = Snippet(hit, length);
-                if (first != chapter) { result.Chapter = Pages[first].Heading; chapter = first; }
+                if (first != chapter) { result.Chapter = IsPdf ? Lang.L("第 " + (first + 1) + " 页", "Page " + (first + 1)) : Pages[first].Heading; chapter = first; }
                 results.Add(result);
             }
             return results;

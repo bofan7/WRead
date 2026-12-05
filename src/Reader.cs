@@ -93,15 +93,8 @@ namespace WRead {
         public bool RestOpen { get { return restOpen; } }
         public string RestStage { get; private set; } // "intro", "countdown" or "done"
         public bool IsFullScreen { get { return fullScreen; } }
-        static readonly string[][] palettes = {
-            // Taken from the WRead logo: wine red #6F212B on cream #FDF3E0, with warm neutrals.
-            // Surface, Ink, Muted, Line, Accent, Tint, Well, Desk, Paper
-            new [] {"#FBF8F4","#2B2023","#76696B","#E7DDD8","#6F212B","#F4E4E3","#F3EDE8","#EDE6E0","#FFFDFA"},
-            new [] {"#FBF4E7","#3A2A24","#7C6A5A","#E8D9C3","#7A2832","#F2DFD3","#F4EADA","#ECE1CE","#FDF3E0"},
-            // Night keeps the original green palette.
-            new [] {"#242A26","#D8D8C7","#ACB5A7","#414A40","#BCD3A9","#354837","#303830","#1C211D","#2B302B"}
-        };
-        static readonly string[] keys = { "Surface","Ink","Muted","Line","Accent","Tint","Well","Desk","Paper" };
+        // The current theme's colours: the reader's paper and text, and the window worked out from them (ThemeColors.cs).
+        ThemeColors colors;
         static string[] ThemeNames { get { return new[]{ L("日间","Day"),L("暖纸","Sepia"),L("夜间","Night") }; } }
         static readonly string[] chapterNumbers = { "一", "二", "三", "四" };
 
@@ -123,7 +116,7 @@ namespace WRead {
             var watch=System.Diagnostics.Stopwatch.StartNew();
             Timer=new ReadingTimer(pref,()=>DateTime.Now,()=>watch.Elapsed);
             Selection=new PageSelection(UI<StackPanel>("Pages"),UI<ScrollViewer>("Viewport"),()=>book,
-                ()=>LivePages().Where(p=>p.Tag is int).SelectMany(PageTexts).ToList(),()=>Brush("Accent"));
+                ()=>LivePages().Where(p=>p.Tag is int).SelectMany(Surfaces).ToList(),()=>Brush("Accent"));
             // Ctrl+C copies a selection that spans pages; the focused page box alone would only have its own part.
             CommandManager.AddPreviewCanExecuteHandler(Window,(s,e)=>{
                 if(e.Command==ApplicationCommands.Copy && Selection.Active) { e.CanExecute=true; e.Handled=true; }
@@ -178,20 +171,21 @@ namespace WRead {
             }
             pref.PaperColors[pref.Theme]=reset?null:paper;
             pref.TextColors[pref.Theme]=reset?null:ink;
-            ApplyPalette();UpdateView();
+            // The window's colours follow the paper, so redraw what a theme change redraws.
+            ApplyPalette();Panels();BuildNav();UpdateView();
         }
         void ApplyPalette() {
-            for (int i = 0; i < keys.Length; ++i) Window.Resources[keys[i]] = ColorBrush(palettes[pref.Theme][i]);
             Array.Resize(ref pref.PaperColors,3);Array.Resize(ref pref.TextColors,3);
-            string paper=Hex(pref.PaperColors[pref.Theme])??palettes[pref.Theme][8];
-            string ink=Hex(pref.TextColors[pref.Theme])??palettes[pref.Theme][1];
-            Window.Resources["Paper"]=ColorBrush(paper);Window.Resources["PageInk"]=ColorBrush(ink);
-            UI<TextBox>("PaperHex").Text=paper;UI<TextBox>("InkHex").Text=ink;
+            // Bars, panels, borders, accent and interface text follow the paper; the page keeps the reader's colours.
+            colors=ThemeColors.For(pref.Theme,pref.PaperColors[pref.Theme],pref.TextColors[pref.Theme]);
+            for (int i = 0; i < ThemeColors.Keys.Length; ++i) Window.Resources[ThemeColors.Keys[i]] = ColorBrush(colors.Values[i]);
+            Window.Resources["PageInk"]=ColorBrush(colors.PageInk);
+            UI<TextBox>("PaperHex").Text=colors.Paper;UI<TextBox>("InkHex").Text=colors.PageInk;
             UI<TextBlock>("ColorError").Visibility=Visibility.Collapsed;
             StyleTitleBar();
         }
         // The window's title bar in the theme's colours, so it joins the top bar instead of standing out in white.
-        // Windows 11 takes the exact colours; Windows 10 only switches between light and dark, so night gets a dark bar.
+        // Windows 11 takes the exact colours; Windows 10 only switches between light and dark, so dark paper gets a dark bar.
         [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
         static extern int DwmSetWindowAttribute(IntPtr window,int attribute,ref int value,int size);
         const int DarkMode=20, DarkModeOld=19, BorderColor=34, CaptionColor=35, CaptionText=36;
@@ -200,8 +194,7 @@ namespace WRead {
         void StyleTitleBar() {
             var hwnd=new System.Windows.Interop.WindowInteropHelper(Window).Handle;
             if(hwnd==IntPtr.Zero) return;
-            var p=palettes[pref.Theme];
-            int dark=pref.Theme==2?1:0, caption=ColorRef(p[0]), text=ColorRef(p[1]), border=ColorRef(p[3]);
+            int dark=colors.Dark?1:0, caption=ColorRef(colors.Surface), text=ColorRef(colors.Ink), border=ColorRef(colors.Line);
             // Older builds of Windows 10 know only the earlier number; unknown attributes are refused harmlessly.
             int mode=DwmSetWindowAttribute(hwnd,DarkMode,ref dark,4);
             if(mode!=0) mode=DwmSetWindowAttribute(hwnd,DarkModeOld,ref dark,4);
@@ -359,6 +352,10 @@ namespace WRead {
                 else if (control && e.Key==Key.O) { PickSource(); e.Handled=true; }
                 return;
             }
+            // Copying a selection made across pages, or on a PDF page, which has no text box to take Ctrl+C.
+            bool editing=input!=null && !input.IsReadOnly;
+            if (control && e.Key==Key.C && Selection.Active && !editing) { CopySelection(); e.Handled=true; return; }
+            if (control && e.Key==Key.A && Keyboard.FocusedElement is PdfTextLayer) { SelectPdfPage((PdfTextLayer)Keyboard.FocusedElement); e.Handled=true; return; }
             if ((control || controlShift) && e.Key==Key.Tab) NextTab(controlShift?-1:1);
             else if (control && (e.Key==Key.W || e.Key==Key.F4)) CloseTab(TabIndex);
             else if (control && e.Key==Key.F) OpenSearch();
@@ -736,9 +733,13 @@ namespace WRead {
             UI<Border>("SearchBar").Visibility=Visibility.Visible;
             var box=UI<TextBox>("SearchBox");
             // Selected page text becomes the search term, as in Word and browsers.
+            string chosen=null;
             var selected=Keyboard.FocusedElement as TextBox;
-            if(selected!=null && selected.IsReadOnly && selected.SelectionLength>0 && selected.SelectionLength<=100 && selected.SelectedText.IndexOf('\n')<0)
-                box.Text=selected.SelectedText.Trim();
+            var rich=Keyboard.FocusedElement as RichPage;
+            if(Selection.Active) chosen=Selection.Text;
+            else if(selected!=null && selected.IsReadOnly) chosen=selected.SelectedText;
+            else if(rich!=null) chosen=rich.Selection.Text;
+            if(chosen!=null && chosen.Trim().Length>0 && chosen.Length<=100 && chosen.IndexOf('\n')<0) box.Text=chosen.Trim();
             box.Focus(); box.SelectAll();
             if(searchedQuery!=box.Text || searchedBook!=book) RunSearch(false);
             ShowResults(true);
@@ -761,8 +762,14 @@ namespace WRead {
             hits=new List<SearchHit>(); hitIndex=-1; searchedQuery=query; searchedBook=current;
             MarkPages();
             var rows=new List<SearchResult>();
-            if(query.Length>0 && current.Pdf==null) {
+            if(query.Length>0) {
                 UI<TextBlock>("SearchCount").Text=L("搜索中…","Searching…");
+                // A PDF's text is read in the background after it opens; wait for all of it.
+                if(current.Pdf!=null && !current.PdfTextRead.IsCompleted) {
+                    UI<TextBlock>("SearchCount").Text=L("正在读取 PDF 文字…","Reading the PDF's text…");
+                    await current.PdfTextRead;
+                    if(version!=searchVersion) return;
+                }
                 var done=await Task.Run(()=>{ var found=current.Find(query,MaxHits); return Tuple.Create(found,current.Results(found,query.Length)); });
                 if(version!=searchVersion) return;
                 hits=done.Item1; rows=done.Item2;
@@ -827,7 +834,9 @@ namespace WRead {
         }
         void SearchStatus() {
             string query=UI<TextBox>("SearchBox").Text;
-            UI<TextBlock>("SearchCount").Text=query.Length==0?"":book.Pdf!=null?L("PDF 不支持","Not for PDF"):hits.Count==0?L("无结果","No results")
+            // A scanned PDF has only pictures of its pages, so nothing to find.
+            bool noText=book.Pdf!=null && book.PdfTextRead.IsCompleted && !book.PdfHasText;
+            UI<TextBlock>("SearchCount").Text=query.Length==0?"":hits.Count==0 && noText?L("此 PDF 没有文字（可能是扫描件）","This PDF has no text (scanned?)"):hits.Count==0?L("无结果","No results")
                 :(hitIndex<0?"":(hitIndex+1)+" / ")+hits.Count+(hits.Count>=MaxHits?"+":"")+(hitIndex<0?L(" 个结果"," results"):"");
             UI<Button>("SearchPrev").IsEnabled=UI<Button>("SearchNext").IsEnabled=hits.Count>0;
         }
@@ -846,6 +855,30 @@ namespace WRead {
         }
         TextBox PageText(int n,bool heading) {
             return PageTexts(PageElement(n)).FirstOrDefault(t=>(string)t.Tag==(heading?"heading":"body"));
+        }
+        // Everything on a page that holds its text, for selecting across pages: text boxes, a formatted body, or a PDF page's text layer.
+        static IEnumerable<FrameworkElement> Surfaces(FrameworkElement page) {
+            var paper=page as Border;
+            if(paper==null) return Enumerable.Empty<FrameworkElement>();
+            var content=paper.Child as StackPanel;
+            if(content!=null) return content.Children.OfType<FrameworkElement>().Where(t=>(t is TextBox && t.Tag is string) || t is RichPage);
+            var grid=paper.Child as Grid;
+            return grid==null?Enumerable.Empty<FrameworkElement>():grid.Children.OfType<PdfTextLayer>().Cast<FrameworkElement>();
+        }
+        static PdfTextLayer PdfBody(FrameworkElement page) {
+            var paper=page as Border;
+            var grid=paper==null?null:paper.Child as Grid;
+            return grid==null?null:grid.Children.OfType<PdfTextLayer>().FirstOrDefault();
+        }
+        // Search matches on a PDF page; the current one is darker.
+        void MarkPdf(PdfTextLayer layer,int n) {
+            var starts=new List<int>(); int current=-1;
+            if(searchedBook==book && searchedQuery!=null) {
+                int lo=0,hi=hits.Count;
+                while(lo<hi) { int mid=(lo+hi)/2; if(hits[mid].Page<n) lo=mid+1; else hi=mid; }
+                for(int i=lo;i<hits.Count && hits[i].Page==n;i++) { starts.Add(hits[i].Start); if(i==hitIndex) current=hits[i].Start; }
+            }
+            layer.Mark(starts,searchedQuery==null?0:searchedQuery.Length,current,Brush("Accent"));
         }
         // Marks every match in one of a page's text boxes; the current match is darker.
         void Mark(TextBox box,int n) {
@@ -892,22 +925,29 @@ namespace WRead {
             foreach(var p in LivePages()) if(p.Tag is int) {
                 foreach(var box in PageTexts(p)) Mark(box,(int)p.Tag);
                 var rich=RichBody(p); if(rich!=null) MarkRich(rich,(int)p.Tag);
+                var pdf=PdfBody(p); if(pdf!=null) MarkPdf(pdf,(int)p.Tag);
             }
         }
+        // A match on a PDF page whose text layer is still being made: shown once it is (FillPdf).
+        int pendingHit=-1;
         // Updates the marks on screen and, when asked, scrolls the current match into view.
         void Highlight(bool show) {
             MarkPages();
+            pendingHit=-1;
             if(!show || hitIndex<0 || searchedQuery==null) return;
             var hit=hits[hitIndex];
             var rich=hit.InHeading?null:RichBody(PageElement(hit.Page));
-            FrameworkElement box=rich!=null?(FrameworkElement)rich:PageText(hit.Page,hit.InHeading);
+            var pdf=book.Pdf==null?null:PdfBody(PageElement(hit.Page));
+            if(book.Pdf!=null && pdf==null) { pendingHit=hitIndex; return; }
+            FrameworkElement box=pdf!=null?pdf:rich!=null?(FrameworkElement)rich:PageText(hit.Page,hit.InHeading);
             if(box==null) return;
             wheelTimer.Stop();
             var viewer=UI<ScrollViewer>("Viewport");
             viewer.UpdateLayout();
             if(!box.IsDescendantOf(viewer)) return;
             Rect at;
-            if(rich!=null) { var rects=RichView.Rects(rich,hit.Start,searchedQuery.Length); if(rects.Count==0) return; at=rects[0]; MarkRich(rich,hit.Page); }
+            if(pdf!=null) { var rects=pdf.Rects(hit.Start,hit.Start+searchedQuery.Length); if(rects.Count==0) return; at=rects[0]; }
+            else if(rich!=null) { var rects=RichView.Rects(rich,hit.Start,searchedQuery.Length); if(rects.Count==0) return; at=rects[0]; MarkRich(rich,hit.Page); }
             else at=((TextBox)box).GetRectFromCharacterIndex(hit.Start);
             if(at.IsEmpty) return;
             // Position relative to the visible area. Keep the match in the upper middle, clear of the search bar.
@@ -1054,8 +1094,8 @@ namespace WRead {
                 int t=i;
                 var b=Option(ThemeNames[i],pref.Theme==i,()=>{pref.Theme=t; ApplyPalette(); Panels(); BuildNav(); UpdateView();});
                 var stack=new StackPanel();
-                var preview=new Border { Background=ColorBrush(Hex(pref.PaperColors[i])??palettes[i][8]),BorderBrush=ColorBrush("#A39593"),BorderThickness=new Thickness(.7),Width=35,Height=25,CornerRadius=new CornerRadius(3),Margin=new Thickness(0,1,0,5) };
-                preview.Child=new TextBlock { Text="Aa", FontFamily=new FontFamily("Georgia"),FontSize=15,Foreground=ColorBrush(Hex(pref.TextColors[i])??palettes[i][1]),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
+                var preview=new Border { Background=ColorBrush(Hex(pref.PaperColors[i])??ThemeColors.Presets[i][8]),BorderBrush=ColorBrush("#A39593"),BorderThickness=new Thickness(.7),Width=35,Height=25,CornerRadius=new CornerRadius(3),Margin=new Thickness(0,1,0,5) };
+                preview.Child=new TextBlock { Text="Aa", FontFamily=new FontFamily("Georgia"),FontSize=15,Foreground=ColorBrush(Hex(pref.TextColors[i])??ThemeColors.Presets[i][1]),HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
                 stack.Children.Add(preview);stack.Children.Add(new TextBlock {Text=ThemeNames[i],HorizontalAlignment=HorizontalAlignment.Center});
                 b.Content=stack; AutomationProperties.SetName(b,ThemeNames[i]);panel.Children.Add(b);
             }
@@ -1142,11 +1182,10 @@ namespace WRead {
             }
             // Pages are rebuilt on scroll, zoom and layout changes. Marks need the box on screen, so add them once it is.
             // A selection across pages is repainted the same way.
-            if(searchedQuery!=null || Selection.Active) foreach(var box in new[]{title,body}) {
-                if(box==null) continue;
+            if(searchedQuery!=null || Selection.Active) foreach(var box in content.Children.OfType<FrameworkElement>().Where(t=>t==title || t==body || t is RichPage).ToList()) {
                 var target=box;
                 Window.Dispatcher.BeginInvoke(new Action(()=>{
-                    if(searchedQuery!=null) Mark(target,n);
+                    if(searchedQuery!=null && target is TextBox) Mark((TextBox)target,n);
                     if(Selection.Active) Selection.Mark(target);
                 }),DispatcherPriority.Loaded);
             }
@@ -1186,13 +1225,26 @@ namespace WRead {
             }
             UpdateZoom();
         }
+        // Selects all the text of a PDF page.
+        void SelectPdfPage(PdfTextLayer layer) {
+            TextSpot start;
+            if(layer.Length>0 && PageSelection.SpotOf(layer,0,out start)) Selection.Select(start,new TextSpot(start.Page,start.Part,layer.Length));
+        }
+        ContextMenu PdfMenu(PdfTextLayer layer) {
+            var menu=new ContextMenu();
+            var copy=new MenuItem {Header=L("复制","Copy"),InputGestureText="Ctrl+C"}; copy.Click+=delegate { CopySelection(); };
+            var all=new MenuItem {Header=L("全选本页","Select this page"),InputGestureText="Ctrl+A"}; all.Click+=delegate { SelectPdfPage(layer); };
+            menu.Items.Add(copy); menu.Items.Add(all);
+            menu.Opened+=delegate { copy.IsEnabled=Selection.Active; all.IsEnabled=layer.Length>0; };
+            return menu;
+        }
         FrameworkElement MakePage(int n,double column,double height,int version) {
             FrameworkElement paper;
             if(book.Pdf==null) paper=TextPage(n);
             else {
                 double w,h;
                 using(var source=book.Pdf.GetPage((uint)n)) {w=Math.Max(1,source.Size.Width);h=Math.Max(1,source.Size.Height);}
-                var holder=new Border {Width=w,Height=h,Background=Brush("Paper"),VerticalAlignment=VerticalAlignment.Top};
+                var holder=new Border {Width=w,Height=h,Background=Brush("Paper"),VerticalAlignment=VerticalAlignment.Top,Child=new Grid()};
                 double scale=Scale(w,h,column,height);
                 var sourceVisual=PresentationSource.FromVisual(Window);
                 double dpi=sourceVisual==null?1:sourceVisual.CompositionTarget.TransformToDevice.M11;
@@ -1209,7 +1261,11 @@ namespace WRead {
             paper.LayoutTransform=new ScaleTransform(factor,factor);
             return paper;
         }
+        // Draws a PDF page: the picture of the page, recoloured for the theme except for its images, and over it
+        // the page's text for selecting and searching. Both need the page's layout, read in the background.
         async void FillPdf(Border holder,Book current,int n,int pixels,int theme,int version) {
+            var layout=await current.PdfLayout(n);
+            if(version!=renderVersion || holder.Parent==null)return;
             await renderSlots.WaitAsync();
             try {
                 if(version!=renderVersion || holder.Parent==null)return;
@@ -1217,8 +1273,17 @@ namespace WRead {
                 if(version!=renderVersion || holder.Parent==null)return;
                 var ink=((SolidColorBrush)Brush("PageInk")).Color;
                 var paper=((SolidColorBrush)Brush("Paper")).Color;
-                var tinted=await Task.Run(()=>TintPdf(bitmap,theme,ink,paper));
-                if(version==renderVersion && holder.Parent!=null)holder.Child=new Image {Source=tinted,Stretch=Stretch.Fill};
+                var tinted=await Task.Run(()=>TintPdf(bitmap,theme,ink,paper,layout.Pictures));
+                if(version!=renderVersion || holder.Parent==null)return;
+                var layer=new PdfTextLayer(layout) {Tag="body"};
+                layer.ContextMenu=PdfMenu(layer);
+                var grid=new Grid();
+                grid.Children.Add(new Image {Source=tinted,Stretch=Stretch.Fill});
+                grid.Children.Add(layer);
+                holder.Child=grid;
+                if(searchedQuery!=null) MarkPdf(layer,n);
+                if(Selection.Active) Selection.Mark(layer);
+                if(pendingHit>=0 && pendingHit==hitIndex && hitIndex<hits.Count && hits[hitIndex].Page==n) Highlight(true);
             } catch(Exception ex) {
                 if(version==renderVersion)holder.Child=Text(L("此页无法显示。","This page cannot be shown. ")+ex.Message,14,"Ink");
             } finally {renderSlots.Release();}
@@ -1229,7 +1294,7 @@ namespace WRead {
             if(pref.Zoom==0)return book.Pdf==null?Math.Min(1.1,col/w):col/w;
             return pref.Zoom/100.0;
         }
-        static BitmapSource TintPdf(BitmapSource src,int theme,Color ink,Color paper) {
+        static BitmapSource TintPdf(BitmapSource src,int theme,Color ink,Color paper,IList<PdfPicture> pictures) {
             // Map grayscale endpoints to the same ink and paper used for reflowable text.
             // The daytime filters retain colors in diagrams and photographs.
             byte[] inks={ink.B,ink.G,ink.R},papers={paper.B,paper.G,paper.R};
@@ -1239,12 +1304,30 @@ namespace WRead {
                 for(int v=0;v<256;v++)lut[c][v]=(byte)(inks[c]+(papers[c]-inks[c])*v/255);
             }
             var pixels=new FormatConvertedBitmap(src,PixelFormats.Bgra32,null,0);
-            int stride=pixels.PixelWidth*4;byte[] data=new byte[stride*pixels.PixelHeight];pixels.CopyPixels(data,stride,0);
-            for(int i=0;i<data.Length;i+=4) {
-                if(theme==2) {
-                    int lum=(data[i]*19+data[i+1]*183+data[i+2]*54)>>8;
-                    for(int c=0;c<3;c++)data[i+c]=lut[c][lum];
-                } else {for(int c=0;c<3;c++)data[i+c]=lut[c][data[i+c]];}
+            int width=pixels.PixelWidth,height=pixels.PixelHeight;
+            int stride=width*4;byte[] data=new byte[stride*height];pixels.CopyPixels(data,stride,0);
+            // Images keep their own colours. Only whole pixels inside an image are kept, so its edge blends into the paper.
+            // Where an image is partly transparent the white page shows through; that white is still recoloured.
+            var keep=new List<int[]>();
+            foreach(var p in pictures??new PdfPicture[0]) {
+                int l=(int)Math.Ceiling(p.Left*width),t=(int)Math.Ceiling(p.Top*height),r=(int)Math.Floor(p.Right*width),b=(int)Math.Floor(p.Bottom*height);
+                if(r>l && b>t) keep.Add(new[]{Math.Max(0,l),Math.Max(0,t),Math.Min(width,r),Math.Min(height,b),p.Transparent?2:1});
+            }
+            var row=new byte[width];
+            for(int y=0;y<height;y++) {
+                bool any=false;
+                foreach(var k in keep) if(y>=k[1] && y<k[3]) { any=true; for(int x=k[0];x<k[2];x++) if(row[x]!=1) row[x]=(byte)k[4]; }
+                for(int x=0,i=y*stride;x<width;x++,i+=4) {
+                    if(any && row[x]!=0) {
+                        bool white=data[i]>=248 && data[i+1]>=248 && data[i+2]>=248;
+                        if(row[x]==1 || !white) continue;
+                    }
+                    if(theme==2) {
+                        int lum=(data[i]*19+data[i+1]*183+data[i+2]*54)>>8;
+                        for(int c=0;c<3;c++)data[i+c]=lut[c][lum];
+                    } else {for(int c=0;c<3;c++)data[i+c]=lut[c][data[i+c]];}
+                }
+                if(any) Array.Clear(row,0,width);
             }
             var result=BitmapSource.Create(pixels.PixelWidth,pixels.PixelHeight,96,96,PixelFormats.Bgra32,null,data,stride);
             result.Freeze();return result;

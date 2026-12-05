@@ -251,7 +251,7 @@ namespace WRead {
             var colors = new Grid { ColumnDefinitions = new ColumnDefinitions("*,8,*"), Margin = new Thickness(0, 12, 0, 0) };
             var paperBox = new TextBox { FontSize = 12, Padding = new Thickness(6, 4) };
             var inkBox = new TextBox { FontSize = 12, Padding = new Thickness(6, 4) };
-            relabel.Add(() => { paperBox.Text = HexOf(pal.Paper); inkBox.Text = HexOf(pal.Ink); });
+            relabel.Add(() => { paperBox.Text = HexOf(pal.Paper); inkBox.Text = HexOf(pal.PageInk); });
             var paperCol = new StackPanel(); paperCol.Children.Add(Label("Paper", 12)); paperCol.Children.Add(paperBox);
             var inkCol = new StackPanel(); inkCol.Children.Add(Label("Ink", 12)); inkCol.Children.Add(inkBox);
             Grid.SetColumn(inkCol, 2); colors.Children.Add(paperCol); colors.Children.Add(inkCol);
@@ -321,7 +321,7 @@ namespace WRead {
         // Applies the theme to everything built so far.
         void Restyle() {
             pal = Palette.For(pref);
-            // The native title bar follows the window's variant: dark at night, so no white bar above the page.
+            // The native title bar follows the window's variant: dark on dark paper, so no white bar above the page.
             RequestedThemeVariant = pal.Dark ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
             ApplyPaletteResources(); ApplyListStyles();
             foreach (var a in relabel.ToList()) a();

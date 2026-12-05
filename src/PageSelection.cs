@@ -19,32 +19,37 @@ namespace WRead {
         public bool SameBox(TextSpot o) { return Page == o.Page && Part == o.Part; }
     }
 
-    // Lets a mouse selection run across pages. Each page is its own text box, so a drag starts as the box's
-    // normal selection; once the pointer moves to another page this class takes over, paints the selected
-    // part of every page, scrolls when the pointer is held above or below the reading area, and copies the
-    // text from the book itself, so pages that have scrolled out of view are still included.
+    // Lets a mouse selection run across pages. A page's text is a text box (plain text), a RichPage (formatted
+    // text) or a PdfTextLayer over a drawn PDF page. A drag in a text box or formatted page starts as that
+    // box's normal selection; once the pointer moves to another page this class takes over. PDF pages have
+    // no selection of their own, so there it takes over at once. It paints the selected part of every page,
+    // scrolls when the pointer is held above or below the reading area, and copies the text from the book
+    // itself, so pages that have scrolled out of view are still included.
     public sealed class PageSelection {
         readonly FrameworkElement host;
         readonly ScrollViewer viewer;
         readonly Func<Book> book;
-        readonly Func<IEnumerable<TextBox>> boxes;
+        readonly Func<IEnumerable<FrameworkElement>> boxes;
         readonly Func<Brush> accent;
         readonly DispatcherTimer scroll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
         TextSpot anchor, focus;
-        TextBox anchorBox;
+        FrameworkElement anchorBox;
+        System.Windows.Documents.TextPointer anchorPointer;
         bool dragging;
         public bool Active { get; private set; }
 
-        public PageSelection(FrameworkElement host, ScrollViewer viewer, Func<Book> book, Func<IEnumerable<TextBox>> boxes, Func<Brush> accent) {
+        public PageSelection(FrameworkElement host, ScrollViewer viewer, Func<Book> book, Func<IEnumerable<FrameworkElement>> boxes, Func<Brush> accent) {
             this.host = host; this.viewer = viewer; this.book = book; this.boxes = boxes; this.accent = accent;
             // Runs after the text box has placed its caret, which is where the drag starts.
             host.AddHandler(UIElement.MouseLeftButtonDownEvent, new MouseButtonEventHandler(Down), true);
+            host.AddHandler(UIElement.MouseLeftButtonUpEvent, new MouseButtonEventHandler((s, e) => Release()), true);
             host.PreviewMouseMove += (s, e) => { if (dragging && Update()) e.Handled = true; };
             scroll.Tick += delegate { Tick(); };
         }
 
-        // The page and part a page text box shows, from the tags set when the page is built.
-        public static bool SpotOf(TextBox box, int index, out TextSpot spot) {
+        // The page and part a page's text shows, from the tags set when the page is built: "heading" for a chapter
+        // title, "body" or "rich" for the text. The page is the box's parent's parent, tagged with its number.
+        public static bool SpotOf(FrameworkElement box, int index, out TextSpot spot) {
             spot = new TextSpot();
             var tag = box.Tag as string;
             var content = box.Parent as FrameworkElement;
@@ -53,19 +58,41 @@ namespace WRead {
             spot = new TextSpot((int)paper.Tag, tag == "heading" ? 0 : 1, index);
             return true;
         }
+        static int Length(FrameworkElement box) {
+            var pdf = box as PdfTextLayer; if (pdf != null) return pdf.Length;
+            var rich = box as RichPage; if (rich != null) return RichView.Length(rich);
+            return ((TextBox)box).Text.Length;
+        }
 
         void Down(object sender, MouseButtonEventArgs e) {
             Clear();
             dragging = false;
             if (e.ClickCount != 1 || Keyboard.Modifiers != ModifierKeys.None) return;
-            var box = Ancestor<TextBox>(e.OriginalSource as DependencyObject);
-            if (box == null || !SpotOf(box, box.CaretIndex, out anchor)) return;
+            var d = e.OriginalSource as DependencyObject;
+            while (d != null && !(d is TextBox || d is RichPage || d is PdfTextLayer)) d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
+            var box = d as FrameworkElement;
+            if (box == null) return;
+            int index;
+            var pdf = box as PdfTextLayer;
+            var rich = box as RichPage;
+            if (pdf != null) {
+                index = pdf.IndexAt(e.GetPosition(pdf));
+                pdf.Focus(); pdf.CaptureMouse();
+            } else if (rich != null) {
+                anchorPointer = rich.CaretPosition;
+                index = RichView.Offset(rich, anchorPointer);
+            } else index = ((TextBox)box).CaretIndex;
+            if (!SpotOf(box, index, out anchor)) return;
             anchorBox = box; focus = anchor; dragging = true;
             scroll.Start();
         }
+        void Release() {
+            var pdf = anchorBox as PdfTextLayer;
+            if (pdf != null && pdf.IsMouseCaptured) pdf.ReleaseMouseCapture();
+        }
 
         void Tick() {
-            if (Mouse.LeftButton != MouseButtonState.Pressed) { dragging = false; scroll.Stop(); return; }
+            if (Mouse.LeftButton != MouseButtonState.Pressed) { dragging = false; scroll.Stop(); Release(); return; }
             // Holding the pointer above or below the reading area scrolls it, faster the further out it is.
             double y = Mouse.GetPosition(viewer).Y, h = viewer.ViewportHeight;
             double over = y < 0 ? y : y > h ? y - h : 0;
@@ -77,22 +104,29 @@ namespace WRead {
 
         // Follows the pointer. Returns true once the selection has left its first page and is handled here.
         bool Update() {
-            TextBox box; int index;
+            FrameworkElement box; int index;
             if (!Locate(out box, out index)) return Active;
             TextSpot spot;
             if (!SpotOf(box, index, out spot)) return Active;
             if (!Active) {
-                if (spot.SameBox(anchor)) return false; // still inside the first page: the text box handles it
+                // Still inside the first page: a text box or formatted page handles it. A PDF page waits for a move.
+                if (spot.SameBox(anchor) && !(anchorBox is PdfTextLayer)) return false;
+                if (spot.CompareTo(anchor) == 0) return false;
                 Active = true;
                 // The painted selection replaces the box's own one, so both ends look the same.
-                if (anchorBox != null && anchorBox.IsVisible) anchorBox.Select(anchor.Index, 0);
+                if (anchorBox != null && anchorBox.IsVisible) {
+                    var text = anchorBox as TextBox;
+                    var rich = anchorBox as RichPage;
+                    if (text != null) text.Select(anchor.Index, 0);
+                    else if (rich != null && anchorPointer != null) rich.Selection.Select(anchorPointer, anchorPointer);
+                }
             }
             if (spot.CompareTo(focus) != 0) { focus = spot; Paint(); }
             return true;
         }
 
         // The page text nearest the pointer, and the caret position there.
-        bool Locate(out TextBox nearest, out int index) {
+        bool Locate(out FrameworkElement nearest, out int index) {
             nearest = null; index = 0;
             double best = double.MaxValue;
             Point at = new Point();
@@ -105,9 +139,13 @@ namespace WRead {
                 if (d < best) { best = d; nearest = b; at = p; }
             }
             if (nearest == null) return false;
+            var pdf = nearest as PdfTextLayer;
+            var rich = nearest as RichPage;
             if (at.Y < 0) index = 0;
-            else if (at.Y > nearest.ActualHeight) index = nearest.Text.Length;
-            else index = CaretAt(nearest, at);
+            else if (at.Y > nearest.ActualHeight) index = Length(nearest);
+            else if (pdf != null) index = pdf.IndexAt(at);
+            else if (rich != null) index = RichView.OffsetAt(rich, at);
+            else index = CaretAt((TextBox)nearest, at);
             return true;
         }
 
@@ -135,12 +173,16 @@ namespace WRead {
 
         public void Paint() { foreach (var b in boxes()) Mark(b); }
         // Paints this box's share of the selection, or clears it.
-        public void Mark(TextBox box) {
+        public void Mark(FrameworkElement box) {
             TextSpot here;
             if (!SpotOf(box, 0, out here)) return;
             int from = 0, to = 0;
-            if (Active) Range(here, box.Text.Length, out from, out to);
-            SelectionMarks.Set(box, from, to, accent());
+            if (Active) Range(here, Length(box), out from, out to);
+            var pdf = box as PdfTextLayer;
+            var rich = box as RichPage;
+            if (pdf != null) pdf.Select(from, to, accent());
+            else if (rich != null) RichSelectionMarks.Set(rich, from, to, accent());
+            else SelectionMarks.Set((TextBox)box, from, to, accent());
         }
         void Range(TextSpot part, int length, out int from, out int to) {
             TextSpot s = Start, e = End;
@@ -154,7 +196,7 @@ namespace WRead {
         // The selected text, taken from the book: each page title and page body on its own line.
         public string Text { get {
             var b = book();
-            if (!Active || b == null || b.Pdf != null) return "";
+            if (!Active || b == null) return "";
             TextSpot s = Start, e = End;
             var parts = new List<string>();
             for (int n = Math.Max(0, s.Page); n <= e.Page && n < b.Pages.Count; n++) {
@@ -171,9 +213,5 @@ namespace WRead {
             return string.Join("\n", parts);
         } }
 
-        static T Ancestor<T>(DependencyObject d) where T : DependencyObject {
-            while (d != null && !(d is T)) d = d is Visual ? VisualTreeHelper.GetParent(d) : LogicalTreeHelper.GetParent(d);
-            return d as T;
-        }
     }
 }
