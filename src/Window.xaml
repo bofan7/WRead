@@ -8,6 +8,8 @@
    <Setter Property="BorderBrush" Value="Transparent"/><Setter Property="BorderThickness" Value="1"/>
    <Setter Property="Padding" Value="10,6"/><Setter Property="Cursor" Value="Hand"/>
    <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <!-- The template marks keyboard focus with the accent border, so no dotted rectangle on top of it. -->
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
     <Border x:Name="Face" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="5" Padding="{TemplateBinding Padding}">
      <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
@@ -63,6 +65,25 @@
     <Border x:Name="PART_ContentHost" Padding="{TemplateBinding Padding}"/>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <!-- Text boxes in the converter: rounded, filled, with the accent border when they have the cursor. -->
+  <Style x:Key="Field" TargetType="TextBox">
+   <Setter Property="Background" Value="{DynamicResource Well}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Padding" Value="8,6"/><Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="CaretBrush" Value="{DynamicResource Ink}"/><Setter Property="SelectionBrush" Value="{DynamicResource Accent}"/>
+   <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="TextBox">
+    <Border x:Name="Box" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="6">
+     <ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Muted}"/></Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="Box" Property="Background" Value="{DynamicResource Surface}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="Section" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="SemiBold"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Margin" Value="0,22,0,10"/></Style>
+  <Style x:Key="Hint" TargetType="TextBlock"><Setter Property="FontSize" Value="11.5"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="TextWrapping" Value="Wrap"/><Setter Property="LineHeight" Value="18"/></Style>
   <Style x:Key="Glyph" TargetType="TextBlock"><Setter Property="FontFamily" Value="Segoe MDL2 Assets"/><Setter Property="FontSize" Value="16"/><Setter Property="VerticalAlignment" Value="Center"/></Style>
   <Style x:Key="Rule" TargetType="Border"><Setter Property="Background" Value="{DynamicResource Line}"/><Setter Property="Height" Value="1"/><Setter Property="Margin" Value="0,19"/></Style>
   <Style x:Key="Label" TargetType="TextBlock"><Setter Property="FontSize" Value="12"/><Setter Property="Foreground" Value="{DynamicResource Muted}"/><Setter Property="Margin" Value="0,0,0,10"/></Style>
@@ -88,6 +109,7 @@
      <Button x:Name="Open" Background="{DynamicResource Tint}" Foreground="{DynamicResource Accent}" ToolTip="{DynamicResource T.OpenTip}">
       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8E5;"/><TextBlock Text="{DynamicResource T.Open}" Margin="7,0,0,0"/></StackPanel>
      </Button>
+     <Button x:Name="ConvertOpen" Margin="8,0,0,0" ToolTip="{DynamicResource T.ConvertTip}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE8AB;"/><TextBlock Text="{DynamicResource T.Convert}" Margin="7,0,0,0"/></StackPanel></Button>
      <Button x:Name="SettingsToggle" Margin="8,0,0,0" ToolTip="{DynamicResource T.SettingsTip}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE9E9;"/><TextBlock Text="{DynamicResource T.Settings}" Margin="7,0,0,0"/></StackPanel></Button>
      <Button x:Name="FullScreen" Margin="8,0,0,0" ToolTip="{DynamicResource T.FullTip}"><StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource Glyph}" Text="&#xE740;"/><TextBlock Text="{DynamicResource T.Full}" Margin="7,0,0,0"/></StackPanel></Button>
     </StackPanel>
@@ -141,17 +163,54 @@
     <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" CanContentScroll="False" PanningMode="Both">
      <StackPanel x:Name="Pages" Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="16,21,16,14"/>
     </ScrollViewer>
-    <Border x:Name="SearchBar" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,24,0" Padding="9,5,5,5" CornerRadius="7"
-     Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
-     <StackPanel Orientation="Horizontal">
-      <TextBlock Style="{StaticResource Glyph}" FontSize="13" Text="&#xE721;" Foreground="{DynamicResource Muted}" Margin="0,0,7,0"/>
-      <TextBox x:Name="SearchBox" Width="190" Padding="3" VerticalContentAlignment="Center" Background="{DynamicResource Well}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}"
-       ToolTip="{DynamicResource T.SearchTip}" AutomationProperties.Name="{DynamicResource T.SearchTerm}"/>
-      <TextBlock x:Name="SearchCount" MinWidth="64" Margin="8,0,4,0" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextAlignment="Center"/>
-      <Button x:Name="SearchPrev" Padding="6" ToolTip="{DynamicResource T.PrevMatchTip}" AutomationProperties.Name="{DynamicResource T.PrevMatch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70E;"/></Button>
-      <Button x:Name="SearchNext" Padding="6" ToolTip="{DynamicResource T.NextMatchTip}" AutomationProperties.Name="{DynamicResource T.NextMatch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70D;"/></Button>
-      <Button x:Name="SearchClose" Padding="6" Margin="2,0,0,0" ToolTip="{DynamicResource T.CloseSearchTip}" AutomationProperties.Name="{DynamicResource T.CloseSearch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE711;"/></Button>
-     </StackPanel>
+    <!-- Search bar with the results under it. The list takes the height left in the reading area and scrolls. -->
+    <Border x:Name="SearchBar" Visibility="Collapsed" Width="380" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,10,24,16">
+     <Grid>
+     <!-- The shadow sits on its own layer so the text keeps sharp rendering. -->
+     <Border CornerRadius="7" Background="{DynamicResource Surface}">
+      <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Direction="270" Opacity=".12" Color="#000000"/></Border.Effect>
+     </Border>
+     <Border Padding="9,5,5,5" CornerRadius="7" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+     <DockPanel>
+      <DockPanel DockPanel.Dock="Top">
+       <TextBlock DockPanel.Dock="Left" Style="{StaticResource Glyph}" FontSize="13" Text="&#xE721;" Foreground="{DynamicResource Muted}" Margin="0,0,7,0"/>
+       <Button x:Name="SearchClose" DockPanel.Dock="Right" Padding="6" Margin="2,0,0,0" ToolTip="{DynamicResource T.CloseSearchTip}" AutomationProperties.Name="{DynamicResource T.CloseSearch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE711;"/></Button>
+       <Button x:Name="SearchNext" DockPanel.Dock="Right" Padding="6" ToolTip="{DynamicResource T.NextMatchTip}" AutomationProperties.Name="{DynamicResource T.NextMatch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70D;"/></Button>
+       <Button x:Name="SearchPrev" DockPanel.Dock="Right" Padding="6" ToolTip="{DynamicResource T.PrevMatchTip}" AutomationProperties.Name="{DynamicResource T.PrevMatch}"><TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE70E;"/></Button>
+       <TextBlock x:Name="SearchCount" DockPanel.Dock="Right" MinWidth="64" Margin="8,0,4,0" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextAlignment="Center"/>
+       <TextBox x:Name="SearchBox" Padding="3" VerticalContentAlignment="Center" Background="{DynamicResource Well}" Foreground="{DynamicResource Ink}" BorderBrush="{DynamicResource Line}"
+        ToolTip="{DynamicResource T.SearchTip}" AutomationProperties.Name="{DynamicResource T.SearchTerm}"/>
+      </DockPanel>
+      <!-- One row per match, in reading order; the first match of each chapter has the chapter title above it. -->
+      <ListBox x:Name="SearchResults" Visibility="Collapsed" Margin="-4,6,0,0" Padding="0,4,0,0" Background="Transparent" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0"
+       ScrollViewer.HorizontalScrollBarVisibility="Disabled" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+       KeyboardNavigation.TabNavigation="Continue" AutomationProperties.Name="{DynamicResource T.SearchResults}">
+       <ListBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Background" Value="Transparent"/></Style></ListBox.Resources>
+       <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+        <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/>
+        <Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+        <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value></Setter>
+       </Style></ListBox.ItemContainerStyle>
+       <ListBox.ItemTemplate><DataTemplate>
+        <StackPanel>
+         <Border x:Name="Chapter" Background="{DynamicResource Well}" CornerRadius="4" Padding="8,6" Margin="0,4,0,2">
+          <TextBlock Text="{Binding Chapter, Mode=OneWay}" FontSize="12" FontWeight="DemiBold" TextTrimming="CharacterEllipsis"/>
+         </Border>
+         <Border x:Name="Row" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="5" Padding="8,6">
+          <TextBlock FontSize="13" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" LineHeight="20" LineStackingStrategy="BlockLineHeight" MaxHeight="60"><Run Text="{Binding Before, Mode=OneWay}"/><Run Text="{Binding Match, Mode=OneWay}" FontWeight="Bold" Foreground="{DynamicResource Accent}"/><Run Text="{Binding After, Mode=OneWay}"/></TextBlock>
+         </Border>
+        </StackPanel>
+        <DataTemplate.Triggers>
+         <DataTrigger Binding="{Binding Chapter}" Value="{x:Null}"><Setter TargetName="Chapter" Property="Visibility" Value="Collapsed"/></DataTrigger>
+         <Trigger SourceName="Row" Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Well}"/></Trigger>
+         <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/></DataTrigger>
+         <DataTrigger Binding="{Binding IsKeyboardFocused, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Accent}"/></DataTrigger>
+        </DataTemplate.Triggers>
+       </DataTemplate></ListBox.ItemTemplate>
+      </ListBox>
+     </DockPanel>
+     </Border>
+     </Grid>
     </Border>
     <Border Grid.Row="1" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="4,6">
      <WrapPanel HorizontalAlignment="Center" VerticalAlignment="Center">
@@ -263,6 +322,210 @@
      <CheckBox x:Name="RestReminder" Content="{DynamicResource T.RestReminder}" Margin="0,10,0,0" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Cursor="Hand"/>
     </StackPanel></ScrollViewer>
    </Border>
+  </Grid>
+  <!-- Format converter: TXT, EPUB and PDF to one another, with EasyPub's chapter rules. Covers everything below the top bar. -->
+  <Grid x:Name="ConvertOverlay" Grid.Row="1" Grid.RowSpan="2" Panel.ZIndex="10" Visibility="Collapsed" AllowDrop="True">
+   <Border Background="{DynamicResource Desk}" Opacity=".72"/>
+   <Grid x:Name="ConvertCard" MaxWidth="1060" MaxHeight="760" Margin="28,22">
+    <Border CornerRadius="14" Background="{DynamicResource Surface}" Margin="2">
+     <Border.Effect><DropShadowEffect BlurRadius="40" ShadowDepth="10" Direction="270" Opacity=".18" Color="#000000"/></Border.Effect>
+    </Border>
+    <Border CornerRadius="14" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1" ClipToBounds="True">
+     <DockPanel>
+      <!-- Header -->
+      <Border DockPanel.Dock="Top" Padding="28,22,18,18" BorderBrush="{DynamicResource Line}" BorderThickness="0,0,0,1">
+       <DockPanel>
+        <Button x:Name="ConvertClose" DockPanel.Dock="Right" VerticalAlignment="Top" Padding="7" ToolTip="{DynamicResource T.CloseEsc}" AutomationProperties.Name="{DynamicResource T.CloseConvert}">
+         <TextBlock Style="{StaticResource Glyph}" FontSize="12" Text="&#xE711;" Foreground="{DynamicResource Muted}"/>
+        </Button>
+        <Grid Width="40" Height="40" Margin="0,0,14,0" VerticalAlignment="Center">
+         <Ellipse Fill="{DynamicResource Tint}"/>
+         <TextBlock Style="{StaticResource Glyph}" FontSize="17" Text="&#xE8AB;" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
+        </Grid>
+        <StackPanel VerticalAlignment="Center">
+         <TextBlock Text="{DynamicResource T.Convert}" FontSize="20" FontWeight="SemiBold"/>
+         <TextBlock Text="{DynamicResource T.ConvertLead}" FontSize="12" Foreground="{DynamicResource Muted}" Margin="0,3,0,0"/>
+        </StackPanel>
+       </DockPanel>
+      </Border>
+      <!-- Footer: what happened, and the button that does it -->
+      <Border DockPanel.Dock="Bottom" Padding="28,14,22,14" Background="{DynamicResource Well}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0">
+       <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+         <CheckBox x:Name="ConvertOpenAfter" Content="{DynamicResource T.OpenAfter}" Foreground="{DynamicResource Ink}" VerticalAlignment="Center" VerticalContentAlignment="Center" Cursor="Hand" Margin="0,0,18,0"/>
+         <Button x:Name="ConvertStart" Padding="22,10" Background="{DynamicResource Accent}" Foreground="{DynamicResource Surface}" BorderBrush="{DynamicResource Accent}" FontWeight="SemiBold">
+          <StackPanel Orientation="Horizontal"><TextBlock x:Name="ConvertStartIcon" Style="{StaticResource Glyph}" FontSize="13" Text="&#xE896;" Margin="0,0,8,0"/><TextBlock x:Name="ConvertStartText" Text="{DynamicResource T.StartConvert}"/></StackPanel>
+         </Button>
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+         <TextBlock x:Name="ConvertStatusIcon" Style="{StaticResource Glyph}" FontSize="13" Margin="0,0,8,0" Visibility="Collapsed"/>
+         <TextBlock x:Name="ConvertStatus" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="560"/>
+         <Button x:Name="ConvertReveal" Visibility="Collapsed" Margin="10,0,0,0" Padding="9,4" FontSize="12" Foreground="{DynamicResource Accent}" Content="{DynamicResource T.ShowInFolder}"/>
+        </StackPanel>
+       </DockPanel>
+      </Border>
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition Width="372"/><ColumnDefinition/></Grid.ColumnDefinitions>
+       <!-- Left: the source, the book's details, the chapter rule and the output -->
+       <ScrollViewer x:Name="ConvertOptions" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+        <ScrollViewer.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Background" Value="Transparent"/></Style></ScrollViewer.Resources>
+        <StackPanel Margin="28,4,22,24">
+         <TextBlock Style="{StaticResource Section}" Text="{DynamicResource T.Source}"/>
+         <Border x:Name="SourceCard" CornerRadius="10" Background="{DynamicResource Well}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="12">
+          <DockPanel>
+           <Button x:Name="ConvertPick" DockPanel.Dock="Right" VerticalAlignment="Center" Padding="11,6" FontSize="12" BorderBrush="{DynamicResource Line}" Background="{DynamicResource Surface}" Content="{DynamicResource T.ChooseFile}"/>
+           <Border x:Name="SourceBadge" Width="38" Height="48" CornerRadius="2,5,5,2" Background="{DynamicResource Accent}" Margin="0,0,12,0" VerticalAlignment="Center">
+            <TextBlock x:Name="SourceType" Text="TXT" FontFamily="Georgia" FontSize="10.5" FontWeight="Bold" Foreground="{DynamicResource Surface}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+           </Border>
+           <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+            <TextBlock x:Name="SourceName" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+            <TextBlock x:Name="SourceMeta" FontSize="11.5" Foreground="{DynamicResource Muted}" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+           </StackPanel>
+          </DockPanel>
+         </Border>
+         <TextBlock Style="{StaticResource Section}" Text="{DynamicResource T.BookInfo}"/>
+         <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="54"/><ColumnDefinition/></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="8"/><RowDefinition/></Grid.RowDefinitions>
+          <TextBlock Text="{DynamicResource T.BookTitle}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+          <TextBox x:Name="ConvertTitle" Grid.Column="1" Style="{StaticResource Field}" AutomationProperties.Name="{DynamicResource T.BookTitle}"/>
+          <TextBlock Grid.Row="2" Text="{DynamicResource T.Author}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+          <TextBox x:Name="ConvertAuthor" Grid.Row="2" Grid.Column="1" Style="{StaticResource Field}" AutomationProperties.Name="{DynamicResource T.Author}"/>
+         </Grid>
+         <TextBlock Style="{StaticResource Section}" Text="{DynamicResource T.ChapterRule}"/>
+         <Border Background="{DynamicResource Well}" Padding="3" CornerRadius="7"><UniformGrid x:Name="RuleModes" Rows="1"/></Border>
+         <!-- Automatic -->
+         <TextBlock x:Name="RuleAuto" Style="{StaticResource Hint}" Margin="2,12,0,0" Text="{DynamicResource T.RuleAutoHint}"/>
+         <!-- Simple rule: 第 + number + 章 -->
+         <StackPanel x:Name="RuleSimple" Margin="0,12,0,0">
+          <DockPanel Margin="0,0,0,8"><TextBlock Text="{DynamicResource T.RulePrefix}" Width="54" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/><UniformGrid x:Name="RulePrefixes" Rows="1"/></DockPanel>
+          <DockPanel Margin="0,0,0,8"><TextBlock Text="{DynamicResource T.RuleNumber}" Width="54" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/><UniformGrid x:Name="RuleNumbers" Rows="1"/></DockPanel>
+          <DockPanel Margin="0,0,0,8"><TextBlock Text="{DynamicResource T.RuleSuffix}" Width="54" VerticalAlignment="Top" Margin="0,6,0,0" Foreground="{DynamicResource Muted}"/><UniformGrid x:Name="RuleSuffixes" Columns="4"/></DockPanel>
+          <CheckBox x:Name="RuleLeading" Content="{DynamicResource T.RuleLeading}" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Cursor="Hand" Margin="54,2,0,12"/>
+          <DockPanel><TextBlock Text="{DynamicResource T.RuleExtra}" Width="54" VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+           <TextBox x:Name="RuleExtra" Style="{StaticResource Field}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" AutomationProperties.Name="{DynamicResource T.RuleExtra}"/></DockPanel>
+          <WrapPanel x:Name="RuleExtraPresets" Margin="54,6,0,0"/>
+          <TextBlock x:Name="RuleSimplePattern" Style="{StaticResource Hint}" FontFamily="Consolas, Microsoft YaHei UI" Margin="54,8,0,0"/>
+         </StackPanel>
+         <!-- Regular expression -->
+         <StackPanel x:Name="RulePattern" Margin="0,12,0,0">
+          <TextBox x:Name="RulePatternBox" Style="{StaticResource Field}" FontFamily="Consolas, Microsoft YaHei UI" FontSize="12" AutomationProperties.Name="{DynamicResource T.RulePatternName}"/>
+          <WrapPanel x:Name="RulePatternPresets" Margin="0,6,0,0"/>
+          <TextBlock Style="{StaticResource Hint}" Margin="2,6,0,0" Text="{DynamicResource T.RulePatternHint}"/>
+         </StackPanel>
+         <!-- Equal parts -->
+         <StackPanel x:Name="RuleLength" Margin="0,12,0,0">
+          <DockPanel>
+           <TextBlock Text="{DynamicResource T.RuleParts}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="0,0,10,0"/>
+           <TextBox x:Name="RuleParts" Style="{StaticResource Field}" Width="76" TextAlignment="Center" AutomationProperties.Name="{DynamicResource T.RuleParts}"/>
+           <TextBlock Text="{DynamicResource T.RulePartsUnit}" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="10,0,0,0"/>
+          </DockPanel>
+          <TextBlock x:Name="RuleLengthHint" Style="{StaticResource Hint}" Margin="2,8,0,0"/>
+         </StackPanel>
+         <DockPanel Margin="0,14,0,0">
+          <TextBlock Text="{DynamicResource T.MergeShort}" VerticalAlignment="Center" Foreground="{DynamicResource Ink}"/>
+          <TextBlock Text="{DynamicResource T.MergeShortUnit}" DockPanel.Dock="Right" VerticalAlignment="Center" Foreground="{DynamicResource Muted}" Margin="8,0,0,0"/>
+          <TextBox x:Name="MergeShort" DockPanel.Dock="Right" Style="{StaticResource Field}" Width="64" TextAlignment="Center" HorizontalAlignment="Right" AutomationProperties.Name="{DynamicResource T.MergeShort}"/>
+         </DockPanel>
+         <TextBlock x:Name="RuleError" Style="{StaticResource Hint}" Foreground="{DynamicResource Accent}" Margin="2,8,0,0" Visibility="Collapsed"/>
+         <TextBlock Style="{StaticResource Section}" Text="{DynamicResource T.Output}"/>
+         <Border Background="{DynamicResource Well}" Padding="3" CornerRadius="7"><UniformGrid x:Name="OutputFormats" Rows="1"/></Border>
+         <CheckBox x:Name="ConvertIndent" Content="{DynamicResource T.IndentOption}" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Cursor="Hand" Margin="0,14,0,0"/>
+         <CheckBox x:Name="ConvertBlank" Content="{DynamicResource T.BlankOption}" Foreground="{DynamicResource Ink}" VerticalContentAlignment="Center" Cursor="Hand" Margin="0,10,0,0"/>
+         <StackPanel x:Name="CoverRow" Margin="0,14,0,0">
+          <TextBlock Text="{DynamicResource T.Cover}" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+          <UniformGrid x:Name="CoverModes" Rows="1"/>
+          <TextBlock x:Name="CoverFile" Style="{StaticResource Hint}" Margin="2,6,0,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
+         </StackPanel>
+         <StackPanel x:Name="FontRow" Margin="0,14,0,0">
+          <TextBlock Text="{DynamicResource T.PdfFont}" Foreground="{DynamicResource Muted}" Margin="0,0,0,8"/>
+          <UniformGrid x:Name="PdfFonts" Rows="1"/>
+          <TextBlock x:Name="PdfFontFile" Style="{StaticResource Hint}" Margin="2,6,0,0"/>
+         </StackPanel>
+         <TextBlock Text="{DynamicResource T.SaveTo}" Foreground="{DynamicResource Muted}" Margin="0,16,0,8"/>
+         <DockPanel>
+          <Button x:Name="ConvertFolder" DockPanel.Dock="Right" Padding="11,6" FontSize="12" Margin="8,0,0,0" BorderBrush="{DynamicResource Line}" Content="{DynamicResource T.Change}"/>
+          <Button x:Name="ConvertFolderReset" DockPanel.Dock="Right" Padding="8,6" FontSize="12" Margin="4,0,0,0" ToolTip="{DynamicResource T.SourceFolder}"><TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="&#xE72C;"/></Button>
+          <Border CornerRadius="6" Background="{DynamicResource Well}" BorderBrush="{DynamicResource Line}" BorderThickness="1" Padding="9,6">
+           <TextBlock x:Name="ConvertFolderText" FontSize="12" TextTrimming="CharacterEllipsis"/>
+          </Border>
+         </DockPanel>
+        </StackPanel>
+       </ScrollViewer>
+       <!-- Right: drop zone, then the chapters as they will be written -->
+       <Border Grid.Column="1" BorderBrush="{DynamicResource Line}" BorderThickness="1,0,0,0" Background="{DynamicResource Paper}">
+        <Grid>
+         <Grid x:Name="DropZone" Margin="34" Cursor="Hand" Background="Transparent">
+          <Rectangle x:Name="DropFrame" RadiusX="14" RadiusY="14" Stroke="{DynamicResource Line}" StrokeThickness="1.6" StrokeDashArray="5 4"/>
+          <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Margin="24">
+           <Grid Width="76" Height="76" HorizontalAlignment="Center">
+            <Ellipse Fill="{DynamicResource Tint}"/>
+            <TextBlock Style="{StaticResource Glyph}" FontSize="28" Text="&#xE898;" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
+           </Grid>
+           <TextBlock Text="{DynamicResource T.DropTitle}" FontSize="17" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,18,0,6"/>
+           <TextBlock Text="{DynamicResource T.DropHint}" FontSize="12.5" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="360"/>
+           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,18,0,0">
+            <Border CornerRadius="4" Background="{DynamicResource Well}" Padding="8,3" Margin="3"><TextBlock Text="TXT" FontSize="11" FontFamily="Georgia" FontWeight="Bold" Foreground="{DynamicResource Muted}"/></Border>
+            <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE8AB;" Foreground="{DynamicResource Muted}" Margin="4,0"/>
+            <Border CornerRadius="4" Background="{DynamicResource Well}" Padding="8,3" Margin="3"><TextBlock Text="EPUB" FontSize="11" FontFamily="Georgia" FontWeight="Bold" Foreground="{DynamicResource Muted}"/></Border>
+            <TextBlock Style="{StaticResource Glyph}" FontSize="10" Text="&#xE8AB;" Foreground="{DynamicResource Muted}" Margin="4,0"/>
+            <Border CornerRadius="4" Background="{DynamicResource Well}" Padding="8,3" Margin="3"><TextBlock Text="PDF" FontSize="11" FontFamily="Georgia" FontWeight="Bold" Foreground="{DynamicResource Muted}"/></Border>
+           </StackPanel>
+          </StackPanel>
+         </Grid>
+         <DockPanel x:Name="ChapterPreview" Visibility="Collapsed" Margin="26,4,14,0">
+          <DockPanel DockPanel.Dock="Top" Margin="2,0,12,8">
+           <TextBlock x:Name="ChapterSummary" DockPanel.Dock="Right" FontSize="12" Foreground="{DynamicResource Muted}" VerticalAlignment="Bottom" Margin="0,0,0,1"/>
+           <TextBlock Style="{StaticResource Section}" Text="{DynamicResource T.ChapterPreview}" Margin="0,22,0,0"/>
+          </DockPanel>
+          <TextBlock DockPanel.Dock="Top" Style="{StaticResource Hint}" Text="{DynamicResource T.ChapterEditHint}" Margin="2,0,12,10"/>
+          <Grid>
+           <ListBox x:Name="ChapterList" Background="Transparent" BorderThickness="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+            VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel" KeyboardNavigation.TabNavigation="Continue">
+            <ListBox.Resources><Style TargetType="ScrollBar" BasedOn="{StaticResource {x:Type ScrollBar}}"><Setter Property="Background" Value="Transparent"/></Style></ListBox.Resources>
+            <ListBox.ItemContainerStyle><Style TargetType="ListBoxItem">
+             <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="HorizontalContentAlignment" Value="Stretch"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+             <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBoxItem">
+              <Border x:Name="Row" Padding="10,3,6,3" Margin="0,0,10,1" CornerRadius="6" Background="Transparent"><ContentPresenter/></Border>
+              <ControlTemplate.Triggers>
+               <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Well}"/></Trigger>
+               <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/></Trigger>
+              </ControlTemplate.Triggers>
+             </ControlTemplate></Setter.Value></Setter>
+            </Style></ListBox.ItemContainerStyle>
+            <ListBox.ItemTemplate><DataTemplate>
+             <DockPanel x:Name="Line">
+              <TextBlock Text="{Binding Number, Mode=OneWay}" Width="46" FontFamily="Consolas" FontSize="11.5" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/>
+              <Button x:Name="MergeUp" DockPanel.Dock="Right" Padding="6,4" Margin="4,0,0,0" Opacity="0" Tag="{Binding}" ToolTip="{DynamicResource T.MergeUpTip}" AutomationProperties.Name="{DynamicResource T.MergeUpTip}">
+               <TextBlock Style="{StaticResource Glyph}" FontSize="11" Text="&#xE74A;" Foreground="{DynamicResource Muted}"/>
+              </Button>
+              <TextBlock Text="{Binding Size, Mode=OneWay}" DockPanel.Dock="Right" FontSize="11.5" Foreground="{DynamicResource Muted}" VerticalAlignment="Center" MinWidth="62" TextAlignment="Right"/>
+              <TextBox x:Name="Name" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=LostFocus}" Background="Transparent" BorderThickness="0" Padding="2,5" FontSize="13"
+               Foreground="{DynamicResource Ink}" CaretBrush="{DynamicResource Ink}" SelectionBrush="{DynamicResource Accent}" VerticalContentAlignment="Center" FocusVisualStyle="{x:Null}" AutomationProperties.Name="{DynamicResource T.ChapterTitle}">
+               <TextBox.Template><ControlTemplate TargetType="TextBox"><Border x:Name="Box" Background="Transparent" CornerRadius="4" BorderThickness="1" BorderBrush="Transparent"><ScrollViewer x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" Focusable="False" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Hidden"/></Border>
+                <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource Accent}"/><Setter TargetName="Box" Property="Background" Value="{DynamicResource Surface}"/></Trigger></ControlTemplate.Triggers>
+               </ControlTemplate></TextBox.Template>
+              </TextBox>
+             </DockPanel>
+             <DataTemplate.Triggers>
+              <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="MergeUp" Property="Opacity" Value="1"/></DataTrigger>
+              <DataTrigger Binding="{Binding First, Mode=OneWay}" Value="True"><Setter TargetName="MergeUp" Property="Visibility" Value="Hidden"/></DataTrigger>
+              <DataTrigger Binding="{Binding Empty, Mode=OneWay}" Value="True"><Setter TargetName="Name" Property="FontWeight" Value="SemiBold"/></DataTrigger>
+             </DataTemplate.Triggers>
+            </DataTemplate></ListBox.ItemTemplate>
+           </ListBox>
+           <!-- Shown over the list while the chapters are being found again. -->
+           <Border x:Name="ChapterBusy" Visibility="Collapsed" Background="{DynamicResource Paper}" Opacity=".8">
+            <TextBlock Text="{DynamicResource T.Splitting}" Foreground="{DynamicResource Muted}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+           </Border>
+          </Grid>
+         </DockPanel>
+        </Grid>
+       </Border>
+      </Grid>
+     </DockPanel>
+    </Border>
+   </Grid>
   </Grid>
   <Border x:Name="StatusBar" Grid.Row="2" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="0,1,0,0" Padding="19,0">
    <DockPanel><StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">

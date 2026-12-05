@@ -18,6 +18,10 @@ namespace WRead {
         }
         // Page size in points (1/72 inch).
         public Size PdfPageSize(int index) { return Pdf.PageSize(index); }
+        // The text of each page, for conversion: the same reader as on Windows (PdfText.cs), so both give the same result.
+        public static Task<System.Collections.Generic.List<string>> PdfText(string path) {
+            return Task.Run(() => PdfTextReader.Read(path));
+        }
         // Draws a page at the given pixel width. Ink and paper recolour the page for the reading theme.
         public Task<WriteableBitmap> RenderPdf(int index, int width, Avalonia.Media.Color ink, Avalonia.Media.Color paper, bool night) {
             return Task.Run(() => Pdf.Render(index, width, ink, paper, night));

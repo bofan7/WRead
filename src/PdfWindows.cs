@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Media.Imaging;
@@ -32,6 +33,11 @@ namespace WRead {
                 }
             }
         }
+    }
+    public partial class Book {
+        // The text of each page of a PDF, for conversion. Windows.Data.Pdf only draws pages, and the PDF search
+        // filter runs all lines together, so the file is read directly (PdfText.cs).
+        public static Task<List<string>> PdfText(string path) { return Task.Run(() => PdfTextReader.Read(path)); }
     }
     // Await WinRT operations without System.Runtime.WindowsRuntime, so the app builds
     // against the metadata in System32\WinMetadata when the Windows SDK is not installed.

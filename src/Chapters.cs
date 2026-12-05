@@ -9,6 +9,8 @@ namespace WRead {
         public string Heading, Body;
         // False for the text before the first heading, which is titled after the book.
         public bool Detected;
+        // The formatted content when the chapter comes from a formatted document (Word, Markdown…), otherwise null.
+        public List<RichBlock> Blocks;
     }
 
     // Finds chapter headings in plain text.
@@ -18,7 +20,7 @@ namespace WRead {
     //    one numbering style runs in order through the book with real text between the numbers.
     // Decorations such as 【】, ===, ★ and full-width indentation are removed from the heading.
     // A run of three or more headings with no text between them is a table of contents and becomes one page.
-    public static class Chapters {
+    public static partial class Chapters {
         const int MaxHeading = 70, MaxShort = 40, MaxGlued = 30, MinChapterGap = 100;
         const RegexOptions Fast = RegexOptions.Compiled | RegexOptions.CultureInvariant;
         const RegexOptions FastNoCase = Fast | RegexOptions.IgnoreCase;

@@ -14,11 +14,23 @@ namespace WRead {
     public class LeafPage {
         public string Heading, Body;
         public bool StartsChapter;
+        // Formatted content (Markdown, Word, EPUB and so on), or null for plain text. Body is then its plain text (RichText.Plain).
+        public List<RichBlock> Blocks;
         public LeafPage(string heading, string body, bool first = true) { Heading = heading; Body = body; StartsChapter = first; }
+        public LeafPage(string heading, List<RichBlock> blocks, bool first) { Heading = heading; Blocks = blocks; Body = RichText.Plain(blocks); StartsChapter = first; }
     }
     public struct SearchHit {
         public int Page, Start;
         public bool InHeading;
+    }
+    // A match as the search results list shows it: the sentence around it, split at the match.
+    // Chapter is set on the first match of each chapter, for the heading above it.
+    public sealed class SearchResult {
+        public SearchHit Hit;
+        public string Chapter { get; set; }
+        public string Before { get; set; }
+        public string Match { get; set; }
+        public string After { get; set; }
     }
     // A document: its pages of text, or a PDF. PDF loading and rendering are per platform (PdfWindows.cs, and the macOS app).
     public partial class Book {
@@ -36,24 +48,26 @@ namespace WRead {
         }
         public static async Task<Book> Open(string path) {
             var book = new Book { Key = Path.GetFullPath(path), Title = Path.GetFileNameWithoutExtension(path), Type = Path.GetExtension(path).TrimStart('.').ToUpperInvariant() };
-            switch (book.Type) {
-                case "PDF":
-                    await book.OpenPdf(book.Key);
-                    break;
-                case "TXT": await Task.Run(() => book.ReadText(path)); break;
-                case "EPUB": await Task.Run(() => book.ReadEpub(path)); break;
-                default: throw new InvalidDataException(Lang.L("请选择 PDF、EPUB 或 TXT 文件。", "Please choose a PDF, EPUB or TXT file."));
+            switch (Formats.Kind(book.Type)) {
+                case "pdf": await book.OpenPdf(book.Key); break;
+                case "text": await Task.Run(() => book.ReadText(path)); break;
+                case "code": await Task.Run(() => book.AddRich(Formats.Code(path))); break;
+                case "rich": await Task.Run(() => book.AddRich(Formats.Read(path))); break;
+                default: throw new InvalidDataException(Formats.Unsupported(path));
             }
             if (book.Count == 0) throw new InvalidDataException(Lang.L("文档中没有可阅读的页面或文字。", "The document has no pages or text to read."));
             return book;
         }
-        void ReadText(string path) {
+        // A TXT file's text: UTF-8 (with or without BOM), UTF-16 with BOM, otherwise GBK.
+        public static string ReadAllText(string path) {
             if (new FileInfo(path).Length > 40L * 1024 * 1024) throw new InvalidDataException(Lang.L("TXT 文件超过 40 MB。", "The TXT file is larger than 40 MB."));
             byte[] bytes = File.ReadAllBytes(path);
-            string content;
             try {
-                using (var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false, true), true)) content = reader.ReadToEnd();
-            } catch (DecoderFallbackException) { content = Encoding.GetEncoding(936).GetString(bytes); }
+                using (var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false, true), true)) return reader.ReadToEnd();
+            } catch (DecoderFallbackException) { return Encoding.GetEncoding(936).GetString(bytes); }
+        }
+        void ReadText(string path) {
+            string content = ReadAllText(path);
             foreach (var chapter in Chapters.Split(content, Title)) {
                 // A heading with no text of its own (such as a volume title) still gets a page and a contents entry.
                 if (chapter.Body.Length == 0) Pages.Add(new LeafPage(chapter.Heading, ""));
@@ -74,44 +88,30 @@ namespace WRead {
                 first = false; offset = end;
             }
         }
-        static XDocument ReadXml(ZipArchive zip, string name) {
-            var entry = zip.GetEntry(name);
-            if (entry == null || entry.Length > 12 * 1024 * 1024) throw new InvalidDataException(Lang.L("EPUB 缺少内容文件，或章节过大。", "The EPUB is missing a content file, or a chapter is too large."));
-            using (var stream = entry.Open())
-            using (var xml = XmlReader.Create(stream, new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null, MaxCharactersInDocument = 12000000 })) return XDocument.Load(xml);
+        // Page size for formatted text, in RichBlock.Units: about as much as a plain text page holds.
+        const int RichPage = 1100;
+        void AddRich(RichDocument doc) {
+            if (!string.IsNullOrEmpty(doc.Title)) Title = doc.Title;
+            foreach (var chapter in doc.Chapters) AddRich(chapter);
         }
-        static string Attr(XElement e, string key) { return (string)e.Attribute(key) ?? ""; }
-        void ReadEpub(string path) {
-            using (var zip = ZipFile.OpenRead(path)) {
-                var root = ReadXml(zip, "META-INF/container.xml").Descendants().FirstOrDefault(x => x.Name.LocalName == "rootfile");
-                if (root == null) throw new InvalidDataException(Lang.L("无法找到 EPUB 的书籍目录。", "Cannot find the EPUB's table of contents."));
-                string package = Attr(root, "full-path");
-                var opf = ReadXml(zip, package);
-                var title = opf.Descendants().FirstOrDefault(x => x.Name.LocalName == "title");
-                if (title != null && title.Value.Trim().Length > 0) Title = title.Value.Trim();
-                var items = opf.Descendants().Where(x => x.Name.LocalName == "item").ToDictionary(x => Attr(x, "id"));
-                long total = 0;
-                foreach (var item in opf.Descendants().Where(x => x.Name.LocalName == "itemref")) {
-                    XElement entry;
-                    if (!items.TryGetValue(Attr(item, "idref"), out entry) || !Attr(entry, "media-type").Contains("html")) continue;
-                    var uri = new Uri(new Uri("https://book.local/" + package), Attr(entry, "href"));
-                    string name = Uri.UnescapeDataString(uri.AbsolutePath.Substring(1));
-                    var member = zip.GetEntry(name);
-                    total += member == null ? 0 : member.Length;
-                    if (total > 64L * 1024 * 1024) throw new InvalidDataException(Lang.L("EPUB 的正文超过 64 MB。", "The EPUB text is larger than 64 MB."));
-                    var chapter = ReadXml(zip, name);
-                    var body = chapter.Descendants().FirstOrDefault(x => x.Name.LocalName == "body");
-                    if (body == null) continue;
-                    var h = body.Descendants().FirstOrDefault(x => Regex.IsMatch(x.Name.LocalName, "^h[1-6]$"));
-                    string heading = h == null ? Path.GetFileNameWithoutExtension(name) : h.Value.Trim();
-                    if (h != null) h.Remove();
-                    foreach (var el in body.Descendants().Where(x => x.Name.LocalName == "script" || x.Name.LocalName == "style").ToList()) el.Remove();
-                    foreach (var el in body.Descendants().Where(x => Regex.IsMatch(x.Name.LocalName, "^(p|br|div|li|h[1-6]|tr|section|blockquote)$")).ToList()) el.AddAfterSelf(new XText("\n"));
-                    var paragraphs = body.Value.Split('\n').Select(x => Regex.Replace(x.Trim(), @"\s+", " ")).Where(x => x.Length > 0);
-                    string content = string.Join("\n\n", paragraphs);
-                    AddText(heading, content.Length == 0 && h != null ? heading : content);
+        // Lays a chapter out on pages. Long paragraphs are split at sentence ends; a heading never ends a page.
+        void AddRich(RichChapter chapter) {
+            var page = new List<RichBlock>();
+            int units = 0;
+            bool first = true;
+            foreach (var block in chapter.Blocks)
+                foreach (var piece in RichText.Pieces(block, 1000)) {
+                    int u = Math.Max(1, piece.Units);
+                    if (page.Count > 0 && units + u > RichPage) {
+                        var carry = new List<RichBlock>();
+                        while (page.Count > 1 && page[page.Count - 1].Kind == BlockKind.Heading) { carry.Insert(0, page[page.Count - 1]); page.RemoveAt(page.Count - 1); }
+                        Pages.Add(new LeafPage(chapter.Heading, page, first));
+                        first = false;
+                        page = carry; units = carry.Sum(b => b.Units);
+                    }
+                    page.Add(piece); units += u;
                 }
-            }
+            if (page.Count > 0 || first) Pages.Add(new LeafPage(chapter.Heading, page, first));
         }
         // Case-insensitive matches in reading order: a page's chapter title (shown on its first page) before its text.
         // PDF pages are drawn as images, so there is no text to search.
@@ -128,6 +128,56 @@ namespace WRead {
             for (int i = text.IndexOf(query, StringComparison.OrdinalIgnoreCase); i >= 0 && hits.Count < max;
                  i = text.IndexOf(query, i + query.Length, StringComparison.OrdinalIgnoreCase))
                 hits.Add(new SearchHit { Page = page, Start = i, InHeading = heading });
+        }
+        // Most characters shown before and after a match when its sentence is longer.
+        public const int SnippetBefore = 36, SnippetAfter = 80;
+        const string SentenceEnds = "\n。！？!?", Closers = "”’」』）)】\"'";
+        static bool Ends(string text, int i) {
+            char c = text[i];
+            return SentenceEnds.IndexOf(c) >= 0 || (c == '.' && (i + 1 == text.Length || char.IsWhiteSpace(text[i + 1])));
+        }
+        // The results list for Find's matches, in the same order, so result i is hit i.
+        public List<SearchResult> Results(List<SearchHit> hits, int length) {
+            var results = new List<SearchResult>(hits.Count);
+            int chapter = -1;
+            foreach (var hit in hits) {
+                int first = hit.Page;
+                while (first > 0 && !Pages[first].StartsChapter) first--;
+                var result = Snippet(hit, length);
+                if (first != chapter) { result.Chapter = Pages[first].Heading; chapter = first; }
+                results.Add(result);
+            }
+            return results;
+        }
+        // The sentence holding a match, cut short with "…" where it runs past the limits.
+        public SearchResult Snippet(SearchHit hit, int length) {
+            string text = hit.InHeading ? Pages[hit.Page].Heading : Pages[hit.Page].Body;
+            int s = Math.Min(hit.Start, text.Length), e = Math.Min(text.Length, s + length);
+            int from = s;
+            while (from > 0 && s - from < SnippetBefore && !Ends(text, from - 1)) from--;
+            bool cutStart = from > 0 && !Ends(text, from - 1);
+            if (cutStart && char.IsLowSurrogate(text[from])) from++;
+            // A closing quote straight after the previous sentence's full stop belongs to that sentence.
+            if (!cutStart && from > 0 && text[from - 1] != '\n') while (from < s && Closers.IndexOf(text[from]) >= 0) from++;
+            while (from < s && char.IsWhiteSpace(text[from])) from++;
+            int to = e;
+            while (to < text.Length && to - e < SnippetAfter && !Ends(text, to)) to++;
+            bool cutEnd = false;
+            if (to < text.Length && text[to] != '\n' && Ends(text, to)) {
+                // Keep the full stop, any marks after it (such as "？！") and closing quotes.
+                to++;
+                while (to < text.Length && text[to] != '\n' && SentenceEnds.IndexOf(text[to]) >= 0) to++;
+                while (to < text.Length && Closers.IndexOf(text[to]) >= 0) to++;
+            } else if (to < text.Length && text[to] != '\n') {
+                cutEnd = true;
+                if (to > e && char.IsLowSurrogate(text[to])) to--;
+            }
+            return new SearchResult {
+                Hit = hit,
+                Before = (cutStart ? "…" : "") + text.Substring(from, s - from),
+                Match = text.Substring(s, e - s),
+                After = text.Substring(e, to - e).TrimEnd() + (cutEnd ? "…" : "")
+            };
         }
     }
     public class History {
@@ -147,6 +197,7 @@ namespace WRead {
         public bool CountTime = true; // count and show today's reading time
         public bool Kai; // body text in KaiTi; overrides Serif
         public string Language = "zh"; // interface language: "zh" (default) or "en"
+        public ConvertSettings Converter = new ConvertSettings(); // the format converter's last choices
         static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         [XmlIgnore] public string DirectoryPath = Path.Combine(AppData, "WRead");
         // Settings from before the app was renamed from LeafReader. Read once; saving writes to the new folder.

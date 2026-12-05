@@ -321,6 +321,8 @@ namespace WRead {
         // Applies the theme to everything built so far.
         void Restyle() {
             pal = Palette.For(pref);
+            // The native title bar follows the window's variant: dark at night, so no white bar above the page.
+            RequestedThemeVariant = pal.Dark ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
             ApplyPaletteResources(); ApplyListStyles();
             foreach (var a in relabel.ToList()) a();
             StyleTabs(); StyleNavTabs(); UpdateStatus(); ShowReadingTime(); RestStyle(); SearchStyle();
@@ -574,7 +576,8 @@ namespace WRead {
             else if (command && (e.Key == Key.OemMinus || e.Key == Key.Subtract)) ChangeZoom(-10);
             else if (command && (e.Key == Key.D0 || e.Key == Key.NumPad0)) SetZoom(0);
             else if (e.Key == Key.F11 || (e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Control) && e.Key == Key.F)) ToggleFullScreen();
-            else if (typing) return;
+            // Arrow keys, Home and End move through the search results while the list has the cursor.
+            else if (typing || ResultsFocused) return;
             else if (e.Key == Key.Right || (pref.Layout != 0 && e.Key == Key.PageDown)) Go(page + Step);
             else if (e.Key == Key.Left || (pref.Layout != 0 && e.Key == Key.PageUp)) Go(page - Step);
             else if (e.Key == Key.Home) Go(0);

@@ -6,7 +6,10 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 $root = Split-Path $PSScriptRoot
 [void][Reflection.Assembly]::LoadFrom((Join-Path $root 'WRead.exe'))
 New-Item -Type Directory $Out -Force | Out-Null
-$dir = Join-Path $env:TEMP ("WReadShots-" + [guid]::NewGuid().ToString("N")); New-Item -Type Directory $dir | Out-Null
+# Public Documents, so the folder shown in the converter does not carry the user's name.
+$dir = Join-Path ([Environment]::GetFolderPath('CommonDocuments')) 'WRead 示例'
+if (Test-Path $dir) { Remove-Item $dir -Recurse -Force }
+New-Item -Type Directory $dir | Out-Null
 $utf8 = New-Object Text.UTF8Encoding $false
 
 # Two demo books built from the sample book's own text, so no outside text is needed.
@@ -63,5 +66,45 @@ Click $r.Window.FindName('Themes').Children[0]; Pump 300
 $r.ActivateTab(1); Pump 300; $r.SetLanguage($true); Pump 500
 Shot $r 'windows-english'
 $r.SetLanguage($false); Pump 200
+# The format converter on a longer book, with EasyPub's simple chapter rule chosen.
+$novel = New-Object Text.StringBuilder
+$names = '秋天的折扇', '一阵清风', '竹影穿过窗台', '雨后的石阶', '银杏树下', '香樟的气味', '叶脉的走向', '苔藓的颜色', '窗边的竹子', '傍晚的风', '落叶', '回家'
+for ($k = 0; $k -lt $names.Count; $k++) {
+    [void]$novel.Append('第' + [WRead.Chapters]::HanNumber($k + 1) + '章 ' + $names[$k] + "`n")
+    foreach ($p in $sample.Pages) { [void]$novel.Append($p.Body + "`n`n") }
+}
+$long = Join-Path $dir '《草木手记》作者：林间.txt'
+[IO.File]::WriteAllText($long, $novel.ToString(), $utf8)
+$r.OpenConverter($long); Pump 1500
+Click $r.Window.FindName('RuleModes').Children[1]; Pump 900
+Shot $r 'windows-convert'
+$r.CloseConverter(); Pump 200
+# Markdown with formulas, a list, a table and code.
+$md = @'
+# 第一章 笔记
+
+勾股定理：直角三角形两条直角边的平方和等于斜边的平方，即 $a^2 + b^2 = c^2$。一元二次方程的**求根公式**是
+
+$$x = \frac{-b \pm \sqrt{b^2 - 4ac}}{2a}$$
+
+$$\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6} \tag{2}$$
+
+1. 先画图
+2. 再列方程
+   - 注意单位
+3. 最后验算
+
+| 叶形 | 例子 |
+| --- | --- |
+| 扇形 | 银杏 |
+| 卵形 | 香樟 |
+
+> 观察是一切知识的开始。
+'@
+$mdPath = Join-Path $dir '学习笔记.md'
+[IO.File]::WriteAllText($mdPath, $md, $utf8)
+$t = $r.Open([string[]]@($mdPath)); while (-not $t.IsCompleted) { Pump 50 }
+Pump 900
+Shot $r 'windows-markdown'
 $r.Window.Close()
 Remove-Item $dir -Recurse -Force

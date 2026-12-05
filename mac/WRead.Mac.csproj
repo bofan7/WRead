@@ -18,7 +18,7 @@
     <ApplicationManifest>..\src\reader.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Book.cs;..\src\Chapters.cs;..\src\ReadingTimer.cs;..\src\Lang.cs;..\src\UiText.cs" LinkBase="Shared" />
+    <Compile Include="..\src\Book.cs;..\src\Chapters.cs;..\src\ChapterRules.cs;..\src\Convert.cs;..\src\PdfWriter.cs;..\src\PdfText.cs;..\src\Rich.cs;..\src\Html.cs;..\src\Formats.cs;..\src\Md.cs;..\src\Math.cs;..\src\MathMl.cs;..\src\Tex.cs;..\src\Office.cs;..\src\Ebooks.cs;..\src\EpubWriter.cs;..\src\ReadingTimer.cs;..\src\Lang.cs;..\src\UiText.cs" LinkBase="Shared" />
     <EmbeddedResource Include="..\src\Logo.png" LogicalName="Logo.png" />
     <Compile Remove="tests\**" />
     <AvaloniaResource Remove="tests\**" />

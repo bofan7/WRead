@@ -15,7 +15,9 @@ using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using Avalonia.Styling;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 
 namespace WRead {
     // The reading area: pages in the chosen layout, zoom, search and the eye-rest reminder.
@@ -273,7 +275,12 @@ namespace WRead {
         TextBox searchBox;
         TextBlock searchCount;
         Button searchPrev, searchNext;
+        // Matches for searchedQuery in searchedBook, and the one shown (-1 until one is chosen).
+        // results lists the same matches under the search box; resultsOpen is whether that list is wanted.
         List<SearchHit> hits = new List<SearchHit>();
+        List<SearchResult> results = new List<SearchResult>();
+        ListBox resultsList;
+        bool resultsOpen;
         int hitIndex = -1, searchVersion;
         string searchedQuery;
         Book searchedBook;
@@ -281,28 +288,106 @@ namespace WRead {
         readonly DispatcherTimer searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         public bool SearchOpen { get { return searchBar != null && searchBar.IsVisible; } }
         public string SearchCountText { get { return searchCount.Text; } }
+        public bool ResultsShown { get { return resultsList.IsVisible; } }
+        bool ResultsFocused { get { return resultsList != null && resultsList.IsKeyboardFocusWithin; } }
+        public IList<SearchResult> Results { get { return results; } }
 
         Control BuildSearchBar() {
-            searchBar = new Border { IsVisible = false, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 24, 0), Padding = new Thickness(9, 5, 5, 5), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1) };
-            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 2 };
-            searchBox = new TextBox { Width = 190, FontSize = 12, Padding = new Thickness(6, 4), VerticalAlignment = VerticalAlignment.Center };
+            searchBar = new Border { IsVisible = false, Width = 380, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 10, 24, 16), Padding = new Thickness(9, 5, 5, 5), CornerRadius = new CornerRadius(7), BorderThickness = new Thickness(1) };
+            var row = new DockPanel();
+            searchBox = new TextBox { FontSize = 12, Padding = new Thickness(6, 4), VerticalAlignment = VerticalAlignment.Center };
             Tip(searchBox, "SearchTip");
-            searchBox.TextChanged += delegate { searchTimer.Stop(); searchTimer.Start(); };
-            searchBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { FindNext(e.KeyModifiers == KeyModifiers.Shift ? -1 : 1); e.Handled = true; } };
-            searchTimer.Tick += delegate { RunSearch(true); };
+            // Matches are listed once typing pauses. The page stays where it is until a result is chosen.
+            searchBox.TextChanged += delegate { ShowResults(true); searchTimer.Stop(); searchTimer.Start(); };
+            searchBox.AddHandler(KeyDownEvent, (s, e) => {
+                if (e.Key == Key.Enter) {
+                    if (searchTimer.IsEnabled || searchedQuery != (searchBox.Text ?? "") || searchedBook != book) RunSearch(false);
+                    ShowResults(true); e.Handled = true;
+                } else if (e.Key == Key.Down && results.Count > 0) { FocusResults(); e.Handled = true; }
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            // Clicking back into the box shows the list again.
+            searchBox.GotFocus += delegate { ShowResults(true); };
+            searchBox.AddHandler(PointerPressedEvent, (s, e) => ShowResults(true), Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            searchTimer.Tick += delegate { RunSearch(false); };
             searchCount = Plain("", 12, true); searchCount.MinWidth = 64; searchCount.TextAlignment = TextAlignment.Center; searchCount.Margin = new Thickness(8, 0, 4, 0); searchCount.TextWrapping = TextWrapping.NoWrap;
             searchPrev = Glyph(Icons.Up, () => FindNext(-1), "PrevMatchTip", 12);
             searchNext = Glyph(Icons.Down, () => FindNext(1), "NextMatchTip", 12);
-            row.Children.Add(searchBox); row.Children.Add(searchCount); row.Children.Add(searchPrev); row.Children.Add(searchNext);
-            row.Children.Add(Glyph(Icons.Close, CloseSearch, "CloseSearchTip", 11));
-            searchBar.Child = row;
+            var close = Glyph(Icons.Close, CloseSearch, "CloseSearchTip", 11);
+            foreach (var c in new Control[] { close, searchNext, searchPrev, searchCount }) { DockPanel.SetDock(c, Dock.Right); row.Children.Add(c); }
+            row.Children.Add(searchBox);
+            DockPanel.SetDock(row, Dock.Top);
+
+            // One row per match, in reading order; the first match of each chapter has the chapter title above it.
+            resultsList = new ListBox { IsVisible = false, Background = Brushes.Transparent, Margin = new Thickness(-4, 6, 0, 0), Padding = new Thickness(0, 4, 0, 0), BorderThickness = new Thickness(0, 1, 0, 0) };
+            ScrollViewer.SetHorizontalScrollBarVisibility(resultsList, ScrollBarVisibility.Disabled);
+            resultsList.ItemTemplate = new FuncDataTemplate<SearchResult>((r, _) => ResultRow(r), false);
+            resultsList.AddHandler(PointerReleasedEvent, (s, e) => {
+                if (e.InitialPressMouseButton != MouseButton.Left) return;
+                var item = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(true);
+                if (item != null) ShowResult(resultsList.IndexFromContainer(item));
+            }, Avalonia.Interactivity.RoutingStrategies.Bubble, true);
+            resultsList.AddHandler(KeyDownEvent, (s, e) => {
+                if (e.Key == Key.Enter && resultsList.SelectedIndex >= 0) { ShowResult(resultsList.SelectedIndex); e.Handled = true; }
+                else if (e.Key == Key.Up && resultsList.SelectedIndex <= 0) { searchBox.Focus(); e.Handled = true; }
+            }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+            // Clicking the page puts the list away, like any drop-down list.
+            viewer.AddHandler(PointerPressedEvent, (s, e) => ShowResults(false), Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
+            var panel = new DockPanel();
+            panel.Children.Add(row); panel.Children.Add(resultsList);
+            searchBar.Child = panel;
             return searchBar;
         }
-        void SearchStyle() { if (searchBar != null) { searchBar.Background = B(pal.Surface); searchBar.BorderBrush = B(pal.Line); } }
+        Control ResultRow(SearchResult r) {
+            var stack = new StackPanel();
+            if (r == null) return stack;
+            if (r.Chapter != null) stack.Children.Add(new Border {
+                Background = B(pal.Well), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 6), Margin = new Thickness(0, 4, 0, 2),
+                Child = new TextBlock { Text = r.Chapter, FontSize = 12, FontWeight = FontWeight.SemiBold, Foreground = B(pal.Ink), TextTrimming = TextTrimming.CharacterEllipsis }
+            });
+            var text = new TextBlock { FontSize = 13, LineHeight = 20, MaxLines = 3, TextWrapping = TextWrapping.Wrap, TextTrimming = TextTrimming.CharacterEllipsis, Foreground = B(pal.Ink) };
+            text.Inlines = new InlineCollection { new Run(r.Before), new Run(r.Match) { FontWeight = FontWeight.Bold, Foreground = B(pal.Accent) }, new Run(r.After) };
+            var line = new Border { Padding = new Thickness(8, 6), CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, Child = text };
+            line.Classes.Add("hit");
+            stack.Children.Add(line);
+            return stack;
+        }
+        // Result rows are coloured by these instead of the window's list styles: hover and selection mark the match, not the chapter title.
+        void ResultStyles() {
+            resultsList.Styles.Clear();
+            Action<Func<Selector, Selector>, AvaloniaProperty, object> add = (sel, prop, value) => {
+                var style = new Avalonia.Styling.Style(sel);
+                style.Setters.Add(new Avalonia.Styling.Setter(prop, value));
+                resultsList.Styles.Add(style);
+            };
+            add(x => x.OfType<ListBoxItem>(), ListBoxItem.PaddingProperty, new Thickness(0));
+            add(x => x.OfType<ListBoxItem>(), ListBoxItem.MarginProperty, new Thickness(0));
+            add(x => x.OfType<ListBoxItem>(), ListBoxItem.MinHeightProperty, 0.0);
+            foreach (var state in new[] { "", ":pointerover", ":selected", ":selected:pointerover", ":pressed", ":selected:pressed" }) {
+                string s = state;
+                add(x => {
+                    var item = x.OfType<ListBoxItem>();
+                    foreach (var c in s.Split(new[] { ':' }, StringSplitOptions.RemoveEmptyEntries)) item = item.Class(":" + c);
+                    return item.Template().OfType<Avalonia.Controls.Presenters.ContentPresenter>().Name("PART_ContentPresenter");
+                }, Avalonia.Controls.Presenters.ContentPresenter.BackgroundProperty, Brushes.Transparent);
+            }
+            add(x => x.OfType<ListBoxItem>().Class(":pointerover").Descendant().OfType<Border>().Class("hit"), Border.BackgroundProperty, B(pal.Well));
+            add(x => x.OfType<ListBoxItem>().Class(":selected").Descendant().OfType<Border>().Class("hit"), Border.BackgroundProperty, B(pal.Tint));
+            add(x => x.OfType<ListBoxItem>().Class(":focus-visible").Descendant().OfType<Border>().Class("hit"), Border.BorderBrushProperty, B(pal.Accent));
+        }
+        void SearchStyle() {
+            if (searchBar == null) return;
+            searchBar.Background = B(pal.Surface); searchBar.BorderBrush = B(pal.Line);
+            resultsList.BorderBrush = B(pal.Line);
+            ResultStyles();
+            // Rows are drawn in the theme's colours when they are made, so make them again.
+            if (results.Count > 0) { resultsList.ItemsSource = null; resultsList.ItemsSource = results; ShowResults(resultsOpen); }
+        }
         public void OpenSearch() {
             searchBar.IsVisible = true;
             searchBox.Focus(); searchBox.SelectAll();
             if (searchedQuery != searchBox.Text || searchedBook != book) RunSearch(false);
+            ShowResults(true);
         }
         public void CloseSearch() {
             searchTimer.Stop(); ++searchVersion;
@@ -312,33 +397,72 @@ namespace WRead {
         }
         void ClearSearch(bool repaint) {
             hits = new List<SearchHit>(); hitIndex = -1; searchedQuery = null; searchedBook = null;
+            SetResults(new List<SearchResult>());
             if (repaint) MarkAll();
         }
         public string SearchText { get { return searchBox.Text; } set { searchBox.Text = value; } }
         async void RunSearch(bool jump) { await Search(jump); }
+        // Finds the matches and lists them; jump also moves to the first one from the reading position (⌘G before the list was ready).
         public async Task Search(bool jump) {
             searchTimer.Stop();
             string query = searchBox.Text ?? "";
             var current = book;
             int version = ++searchVersion;
+            // The old list stays up while searching, so it does not flicker between keystrokes.
             hits = new List<SearchHit>(); hitIndex = -1; searchedQuery = query; searchedBook = current;
             MarkAll();
+            var rows = new List<SearchResult>();
             if (query.Length > 0 && !current.IsPdf) {
                 searchCount.Text = Text.L("搜索中…", "Searching…");
-                var found = await Task.Run(() => current.Find(query, MaxHits));
+                var done = await Task.Run(() => { var found = current.Find(query, MaxHits); return Tuple.Create(found, current.Results(found, query.Length)); });
                 if (version != searchVersion) return;
-                hits = found;
+                hits = done.Item1; rows = done.Item2;
             }
+            SetResults(rows);
             SearchStatus();
             if (jump) FindNext(1); else MarkAll();
+        }
+        void SetResults(List<SearchResult> rows) {
+            results = rows;
+            if (resultsList == null) return;
+            resultsList.ItemsSource = rows;
+            ShowResults(resultsOpen);
+            if (resultsList.IsVisible && resultsList.SelectedIndex < 0) resultsList.ScrollIntoView(0);
+        }
+        // The list shows while it is wanted and has results; reopening it selects the match last shown.
+        void ShowResults(bool open) {
+            resultsOpen = open;
+            if (resultsList == null) return;
+            bool show = open && SearchOpen && results.Count > 0;
+            resultsList.IsVisible = show;
+            if (!show) return;
+            resultsList.SelectedIndex = hitIndex < results.Count ? hitIndex : -1;
+            if (resultsList.SelectedIndex >= 0) resultsList.ScrollIntoView(resultsList.SelectedIndex);
+        }
+        // Moves the cursor from the search box into the list, at the match last shown or the first one.
+        void FocusResults() {
+            ShowResults(true);
+            int i = Math.Max(0, resultsList.SelectedIndex);
+            resultsList.SelectedIndex = i;
+            resultsList.ScrollIntoView(i);
+            Dispatcher.UIThread.Post(() => { var c = resultsList.ContainerFromIndex(i); if (c != null) c.Focus(NavigationMethod.Directional); }, DispatcherPriority.Loaded);
         }
         public void FindNext(int direction) {
             if (searchedQuery != (searchBox.Text ?? "") || searchedBook != book) { RunSearch(true); return; }
             if (hits.Count == 0) return;
-            if (hitIndex >= 0) hitIndex = (hitIndex + direction + hits.Count) % hits.Count;
-            else if (direction > 0) { hitIndex = hits.FindIndex(h => h.Page >= page); if (hitIndex < 0) hitIndex = 0; }
-            else { hitIndex = hits.FindLastIndex(h => h.Page < page); if (hitIndex < 0) hitIndex = hits.Count - 1; }
-            SearchStatus();
+            int next;
+            if (hitIndex >= 0) next = (hitIndex + direction + hits.Count) % hits.Count;
+            else if (direction > 0) { next = hits.FindIndex(h => h.Page >= page); if (next < 0) next = 0; }
+            else { next = hits.FindLastIndex(h => h.Page < page); if (next < 0) next = hits.Count - 1; }
+            ShowResult(next);
+        }
+        // Goes to match number index (a result clicked in the list, or the next one) and puts the list away.
+        public void ShowResult(int index) {
+            if (index < 0 || index >= hits.Count) return;
+            hitIndex = index;
+            bool inList = resultsList.IsKeyboardFocusWithin;
+            ShowResults(false); SearchStatus();
+            if (inList) viewer.Focus();
             var hit = hits[hitIndex];
             bool shown = pref.Layout == 0 ? bodies.ContainsKey(hit.Page) || headings.ContainsKey(hit.Page) : hit.Page >= page && hit.Page < page + Step;
             if (!shown) Go(hit.Page);

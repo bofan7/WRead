@@ -9,3 +9,5 @@ dist/
 selftest/
 .venv/
 *.lnk
+# Local test comics: large and copyrighted, never committed
+manga/

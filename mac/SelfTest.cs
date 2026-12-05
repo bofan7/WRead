@@ -65,12 +65,15 @@ namespace WRead {
                 w.Go(2); await Wait(300);
                 Check(w.CurrentPage == 2, "go to a page");
                 Shot(w, folder, "mac-reading");
-                // Search
-                w.OpenSearch(); w.SearchText = "银杏"; await w.Search(true); await Wait(300);
-                Check(w.SearchOpen && w.SearchCountText.Contains("/") && w.MarkedBlocks > 0, "search finds and marks matches: " + w.SearchCountText);
+                // Search: the matches are listed by chapter under the box, and the page stays put until one is chosen.
+                w.OpenSearch(); w.SearchText = "银杏"; await w.Search(false); await Wait(300);
+                Check(w.SearchOpen && w.ResultsShown && w.Results.Count == 24 && w.Results.Count(r => r.Chapter != null) == 4 && w.CurrentPage == 2
+                    && w.SearchCountText == Text.L("24 个结果", "24 results"), "search lists the matches by chapter without moving: " + w.SearchCountText + ", page " + (w.CurrentPage + 1));
                 Shot(w, folder, "mac-search");
+                w.ShowResult(18); await Wait(300);
+                Check(w.CurrentPage == 3 && !w.ResultsShown && w.SearchCountText == "19 / 24" && w.MarkedBlocks > 0, "choosing a result goes to it and marks the matches: " + w.SearchCountText + ", page " + (w.CurrentPage + 1));
                 w.CloseSearch(); await Wait(100);
-                Check(w.MarkedBlocks == 0, "closing search clears the marks");
+                Check(w.MarkedBlocks == 0 && w.Results.Count == 0, "closing search clears the marks and the list");
                 // EPUB and PDF
                 w.ActivateTab(1); await Wait(300);
                 Check(w.CurrentBook.Type == "EPUB" && w.CurrentBook.Title == "测试书" && w.CurrentBook.Count == 2, "EPUB opens with its title and chapters");

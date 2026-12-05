@@ -46,6 +46,11 @@ class Smoke {
         foreach(var child in LogicalTreeHelper.GetChildren(d).OfType<DependencyObject>())
             foreach(var x in Descendants(child)) yield return x;
     }
+    static IEnumerable<DependencyObject> VisualDescendants(DependencyObject d) {
+        yield return d;
+        for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++)
+            foreach(var x in VisualDescendants(VisualTreeHelper.GetChild(d,i))) yield return x;
+    }
     static void Fire(ButtonBase b) { b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b)); }
     static void Layout(Grid root,int width,int height) {
         root.Measure(new Size(width,height));root.Arrange(new Rect(0,0,width,height));root.UpdateLayout();
@@ -389,22 +394,57 @@ class Smoke {
         Check(Book.Sample().Find("ABC",9).Count==0 && pdf.Find("a",9).Count==0,"no matches and PDF");
         File.WriteAllText(Path.Combine(dir,"case.txt"),"Chapter 1\nThe Leaf and the leaf.\n",Encoding.UTF8);
         Check((await Book.Open(Path.Combine(dir,"case.txt"))).Find("LEAF",9).Count==2,"search ignores letter case");
-        var searchBox=r.UI<TextBox>("SearchBox");var searchCount=r.UI<TextBlock>("SearchCount");
+        // Results list: the sentence around each match, with the chapter title above the first match of each chapter.
+        Func<SearchResult,string> resultText=x=>(x.Chapter??"-")+"|"+x.Before+"["+x.Match+"]"+x.After;
+        var quotes=new Book{Title="t"};
+        quotes.Pages.Add(new LeafPage("第一章 四派","前一句。\n“白衣剑客则是天极门的弟子，虽然他没有动用天极门的独门武学。”他说。"));
+        quotes.Pages.Add(new LeafPage("第一章 四派","下一页也有天极门。",false));
+        quotes.Pages.Add(new LeafPage("第二章 长句",new string('甲',100)+"天极"+new string('乙',200)+"。"));
+        var rows=quotes.Results(quotes.Find("天极",99),2);
+        Check(rows.Count==4 && resultText(rows[0])=="第一章 四派|“白衣剑客则是[天极]门的弟子，虽然他没有动用天极门的独门武学。”"
+            && resultText(rows[1])=="-|“白衣剑客则是天极门的弟子，虽然他没有动用[天极]门的独门武学。”","a result shows its whole sentence: "+resultText(rows[0])+" / "+resultText(rows[1]));
+        Check(resultText(rows[2])=="-|下一页也有[天极]门。","a chapter that goes on to the next page has its title once: "+resultText(rows[2]));
+        Check(resultText(rows[3])=="第二章 长句|…"+new string('甲',Book.SnippetBefore)+"[天极]"+new string('乙',Book.SnippetAfter)+"…","a long sentence is cut around the match: "+resultText(rows[3]));
+        var asked=new Book{Title="t"}; asked.Pages.Add(new LeafPage("章","他问：“去哪？”她说天极门。"));
+        asked.Pages.Add(new LeafPage("Two","He left. \"Who?\" she asked. Then rain."));
+        Check(resultText(asked.Results(asked.Find("天极",9),2)[0])=="章|她说[天极]门。" && resultText(asked.Results(asked.Find("she",9),3)[0])=="Two|[she] asked.",
+            "a quote closing the sentence before is left out");
+        var searchBox=r.UI<TextBox>("SearchBox");var searchCount=r.UI<TextBlock>("SearchCount");var resultList=r.UI<ListBox>("SearchResults");
         Func<string,Task> waitCount=async prefix=>{for(int i=0;i<100 && !searchCount.Text.StartsWith(prefix);i++){await Task.Delay(30);Layout(root,1320,775);}};
+        Func<System.Windows.Input.MouseButtonEventArgs> press=()=>new System.Windows.Input.MouseButtonEventArgs(System.Windows.Input.Mouse.PrimaryDevice,0,System.Windows.Input.MouseButton.Left);
         r.Go(0);r.OpenSearch();Layout(root,1320,775);
-        Check(r.SearchOpen && r.UI<Border>("SearchBar").ActualWidth>0,"Ctrl+F opens the search bar");
-        searchBox.Text="第50章";await waitCount("1 / 1");
+        Check(r.SearchOpen && r.UI<Border>("SearchBar").ActualWidth>0 && !r.ResultsShown,"Ctrl+F opens the search bar");
+        r.Go(4);Layout(root,1320,775);
+        searchBox.Text="第50章";await waitCount("1 个结果");Layout(root,1320,775);
         Func<IEnumerable<TextBox>> pageBoxes=()=>pages.Children.OfType<FrameworkElement>().SelectMany(p=>Descendants(p)).OfType<TextBox>();
         // The text box holding the current match, and the matched text.
         Func<TextBox> selectedBox=()=>pageBoxes().FirstOrDefault(t=>MatchMarks.Of(t)!=null && MatchMarks.Of(t).Current>=0);
         Func<TextBox,string> marked=b=>b.Text.Substring(MatchMarks.Of(b).Current,MatchMarks.Of(b).Length);
+        Check(searchCount.Text=="1 个结果" && r.UI<TextBox>("PageEntry").Text=="5" && selectedBox()==null && r.ResultsShown
+            && resultList.Items.Count==1 && resultText((SearchResult)resultList.Items[0])=="第50章 标题|[第50章] 标题",
+            "typing lists the results and stays on the page: "+searchCount.Text+" page "+r.UI<TextBox>("PageEntry").Text);
+        // Click the matched words of the first result.
+        Func<int,TextBlock> snippet=n=>{
+            var item=(DependencyObject)resultList.ItemContainerGenerator.ContainerFromIndex(n);
+            return item==null?null:VisualDescendants(item).OfType<TextBlock>().LastOrDefault();
+        };
+        var clicked=snippet(0).Inlines.OfType<System.Windows.Documents.Run>().ElementAt(1);
+        // As the mouse sends it: PreviewMouseUp tunnels to the text, and each element on the way raises its PreviewMouseLeftButtonUp.
+        var up=press();up.RoutedEvent=System.Windows.Input.Mouse.PreviewMouseUpEvent;clicked.RaiseEvent(up);Layout(root,1320,775);
         var hitBox=selectedBox();
-        Check(searchCount.Text=="1 / 1" && r.UI<TextBox>("PageEntry").Text=="50" && hitBox!=null && marked(hitBox)=="第50章",
-            "typing jumps to and highlights the match: "+searchCount.Text+" page "+r.UI<TextBox>("PageEntry").Text);
+        Check(clicked.Text=="第50章" && searchCount.Text=="1 / 1" && r.UI<TextBox>("PageEntry").Text=="50" && hitBox!=null && marked(hitBox)=="第50章" && !r.ResultsShown,
+            "clicking a result goes to and highlights the match, and puts the list away: "+searchCount.Text+" page "+r.UI<TextBox>("PageEntry").Text);
         var hitRect=hitBox.TransformToAncestor(view).TransformBounds(hitBox.GetRectFromCharacterIndex(MatchMarks.Of(hitBox).Current));
         Check(hitRect.Top>=0 && hitRect.Bottom<=view.ViewportHeight,"match is scrolled into view: "+hitRect.Top);
-        searchBox.Text="标题";await waitCount("50 / 80");
-        Check(searchCount.Text=="50 / 80","new term starts from the reading position: "+searchCount.Text);
+        var down=press();down.RoutedEvent=UIElement.PreviewMouseDownEvent;searchBox.RaiseEvent(down);Layout(root,1320,775);
+        Check(r.ResultsShown && resultList.SelectedIndex==0,"clicking the search box shows the list again, with the match shown selected");
+        searchBox.Text="标题";await waitCount("80 个结果");Layout(root,1320,775);
+        Check(searchCount.Text=="80 个结果" && r.UI<TextBox>("PageEntry").Text=="50" && r.ResultsShown && resultList.Items.Count==80
+            && r.Results.All(x=>x.Chapter!=null && x.Match=="标题"),"a new term lists every match without moving: "+searchCount.Text+" page "+r.UI<TextBox>("PageEntry").Text);
+        down=press();down.RoutedEvent=UIElement.PreviewMouseDownEvent;view.RaiseEvent(down);Layout(root,1320,775);
+        Check(!r.ResultsShown && searchCount.Text=="80 个结果" && r.UI<TextBox>("PageEntry").Text=="50","clicking the page puts the list away");
+        r.FindNext(1);Layout(root,1320,775);
+        Check(searchCount.Text=="50 / 80","next match (F3) starts from the reading position: "+searchCount.Text);
         // Page index holding the highlighted match, if it is on screen.
         Func<int> hitPage=()=>{
             var b=selectedBox(); if(b==null)return -1;
@@ -424,13 +464,14 @@ class Smoke {
         r.FindNext(-1);Layout(root,1320,775);
         Check(searchCount.Text=="80 / 80" && hitPage()==79,"previous wraps to the last match: "+hitPage());
         searchBox.Text="找不到的词";await waitCount("无结果");
-        Check(searchCount.Text=="无结果" && !r.UI<Button>("SearchNext").IsEnabled,"no match message");
-        searchBox.Text="第3章";await waitCount("1 /");
+        Check(searchCount.Text=="无结果" && !r.UI<Button>("SearchNext").IsEnabled && !r.ResultsShown,"no match message");
+        searchBox.Text="第3章";await waitCount("1 个结果");
+        r.ShowResult(0);
         Fire((Button)r.UI<UniformGrid>("Layouts").Children[1]);Layout(root,1320,775);await Task.Delay(50);
         Check(r.UI<TextBox>("PageEntry").Text=="3" && selectedBox()!=null && marked(selectedBox())=="第3章","search in single-page layout keeps the highlight after re-rendering");
         Fire((Button)r.UI<UniformGrid>("Layouts").Children[0]);Layout(root,1320,775);
         r.CloseSearch();Layout(root,1320,775);
-        Check(!r.SearchOpen && pageBoxes().All(b=>MatchMarks.Of(b)==null),"closing search clears the highlight");
+        Check(!r.SearchOpen && pageBoxes().All(b=>MatchMarks.Of(b)==null) && resultList.Items.Count==0,"closing search clears the highlight and the list");
         // Tabs
         var tabBar=r.UI<StackPanel>("Tabs");
         Check(r.TabCount==4 && string.Join("|",r.TabTitles)=="book|book|测试书|many" && r.TabIndex==3 && tabBar.Children.Count==4,
@@ -477,6 +518,27 @@ class Smoke {
         var shown=new Reader(Preferences.Read(dir));shown.Window.Show();await Task.Delay(200);
         shown.OpenSearch();await Task.Delay(50);
         Check(shown.UI<TextBox>("SearchBox").IsKeyboardFocused,"search box takes the cursor when opened");
+        // Keys as the keyboard sends them to the element with the cursor: PreviewKeyDown, then KeyDown unless handled.
+        Action<System.Windows.Input.Key> key=k=>{
+            var target=(UIElement)System.Windows.Input.Keyboard.FocusedElement;
+            var source=PresentationSource.FromVisual(target);
+            var pre=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,source,0,k){RoutedEvent=System.Windows.Input.Keyboard.PreviewKeyDownEvent};
+            target.RaiseEvent(pre);
+            if(!pre.Handled) target.RaiseEvent(new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,source,0,k){RoutedEvent=System.Windows.Input.Keyboard.KeyDownEvent});
+        };
+        var shownCount=shown.UI<TextBlock>("SearchCount");var shownList=shown.UI<ListBox>("SearchResults");
+        string shownPage=shown.UI<TextBox>("PageEntry").Text;
+        shown.UI<TextBox>("SearchBox").Text="叶";key(System.Windows.Input.Key.Enter);
+        for(int i=0;i<100 && !shownCount.Text.EndsWith("个结果");i++)await Task.Delay(30);
+        Check(shownCount.Text.EndsWith("个结果") && shown.ResultsShown && shown.UI<TextBox>("PageEntry").Text==shownPage && shown.Results.Count>2,
+            "Enter in the search box lists the results without moving: "+shownCount.Text);
+        key(System.Windows.Input.Key.Down);await Task.Delay(50);
+        Check(shownList.IsKeyboardFocusWithin && shownList.SelectedIndex==0,"↓ moves the cursor into the results");
+        key(System.Windows.Input.Key.Down);await Task.Delay(50);
+        Check(shownList.IsKeyboardFocusWithin && shownList.SelectedIndex==1 && shownCount.Text.EndsWith("个结果"),"arrow keys move through the results without going there");
+        key(System.Windows.Input.Key.Enter);await Task.Delay(50);
+        Check(shownCount.Text.StartsWith("2 / ") && !shown.ResultsShown && !shownList.IsKeyboardFocusWithin,"Enter goes to the chosen result: "+shownCount.Text);
+        shown.CloseSearch();
         shown.Window.Activate();await Task.Delay(50);
         Check(shown.Window.IsActive && !shown.ShouldCountTime && !shown.Timer.Running,"sample book is not timed");
         await shown.Load(Path.Combine(dir,"book.txt"));shown.Window.Activate();await Task.Delay(50);
@@ -499,6 +561,8 @@ class Smoke {
         shown.Window.Activate();await Task.Delay(100);
         shown.Timer.SinceBreak=Reader.RestEvery;await Task.Delay(1300);
         if(!shown.RestOpen && !shown.Window.IsActive){Console.WriteLine("NOTE window not in front; opening the reminder directly");shown.ShowRest();}
+        Check(shown.UI<Button>("RestStart").FocusVisualStyle==null && shown.UI<Button>("RestLater").FocusVisualStyle==null,
+            "buttons in the reminder have no dotted focus rectangle");
         Check(shown.RestOpen && restCard.Visibility==Visibility.Visible && shown.RestStage=="intro" && !shown.Timer.Running
             && shown.UI<TextBlock>("RestMessage").Text.Contains("30 分钟") && shown.UI<ScrollViewer>("Viewport").Effect is System.Windows.Media.Effects.BlurEffect,
             "reminder appears after 30 minutes of reading, pauses the timer and blurs the page");
