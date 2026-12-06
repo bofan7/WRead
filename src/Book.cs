@@ -197,6 +197,7 @@ namespace WRead {
         public bool RestReminder = true; // remind to rest the eyes every 30 minutes of reading
         public bool CountTime = true; // count and show today's reading time
         public bool Kai; // body text in KaiTi; overrides Serif
+        public string BodyFamily; // a body font chosen from the installed ones; overrides Serif and Kai while installed
         public string Language = "zh"; // interface language: "zh" (default) or "en"
         public ConvertSettings Converter = new ConvertSettings(); // the format converter's last choices
         static readonly string AppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);

@@ -229,6 +229,7 @@ namespace WRead {
                 if (z != pref.Zoom) SetZoom(z, true);
             };
             UI<Slider>("ZoomSlider").LostMouseCapture += delegate { QueueRender(); };
+            Click("MoreFonts", FontMenu);
             Click("FontDown", () => { pref.FontSize=Clamp(pref.FontSize-1,13,30); UpdateView(); });
             Click("FontUp", () => { pref.FontSize=Clamp(pref.FontSize+1,13,30); UpdateView(); });
             var remember=UI<CheckBox>("Remember"); remember.IsChecked=pref.Remember;
@@ -953,7 +954,10 @@ namespace WRead {
             // Position relative to the visible area. Keep the match in the upper middle, clear of the search bar.
             at=box.TransformToAncestor(viewer).TransformBounds(at);
             double h=viewer.ViewportHeight;
-            if(at.Top<h*.15 || at.Bottom>h*.85) viewer.ScrollToVerticalOffset(viewer.VerticalOffset+at.Top-h*.35);
+            // Hidden under the search bar, which floats over the top of the reading area.
+            var bar=UI<Border>("SearchBar");
+            double clear=bar.IsVisible && bar.ActualHeight>0?bar.TranslatePoint(new Point(0,bar.ActualHeight),viewer).Y+8:0;
+            if(at.Top<Math.Max(clear,0) || at.Bottom>h*.85) viewer.ScrollToVerticalOffset(viewer.VerticalOffset+at.Top-h*.35);
             if(at.Left<0 || at.Right>viewer.ViewportWidth) viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset+at.Left-viewer.ViewportWidth/2);
             viewer.UpdateLayout();
         }
@@ -1104,7 +1108,14 @@ namespace WRead {
                 if(n!=0) UI<ScrollViewer>("Viewport").ScrollToTop();
                 UpdateView();
             });
-            SetOptions("Fonts",new[]{L("宋体","Serif"),L("黑体","Sans"),L("楷体","Kai")},pref.Kai?2:pref.Serif?0:1,n=>{pref.Kai=n==2;if(n<2)pref.Serif=n==0;UpdateView();});
+            string chosen=ChosenFamily;
+            SetOptions("Fonts",new[]{L("宋体","Serif"),L("黑体","Sans"),L("楷体","Kai")},chosen!=null?-1:pref.Kai?2:pref.Serif?0:1,n=>{pref.BodyFamily=null;pref.Kai=n==2;if(n<2)pref.Serif=n==0;UpdateView();});
+            var more=UI<Button>("MoreFonts");
+            string label=chosen==null?null:InstalledFonts().First(f=>f.Key==chosen).Value;
+            more.Content=chosen==null?L("更多字体…","More fonts…"):L("字体：","Font: ")+label+"  ▾";
+            more.SetResourceReference(Control.BackgroundProperty,chosen!=null?"Tint":"Surface");
+            more.SetResourceReference(Control.ForegroundProperty,chosen!=null?"Accent":"Ink");
+            more.SetResourceReference(Control.BorderBrushProperty,chosen!=null?"Accent":"Line");
             double[] heights={1.5,1.85,2.2};
             SetOptions("Spacing",new[]{L("紧凑","Tight"),L("标准","Normal"),L("宽松","Loose")},Array.IndexOf(heights,pref.LineHeight),n=>{pref.LineHeight=heights[n];UpdateView();});
             UI<TextBlock>("SizeValue").Text=pref.FontSize.ToString();
@@ -1119,9 +1130,59 @@ namespace WRead {
         // Source Han Serif SC is left out: WPF picks its heavy face, so text turns bold.
         public const string SerifFonts="Georgia, Noto Serif SC, SimSun";
         public const string SansFonts="Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI";
+        // The free LXGW WenKai fonts are used when installed: their strokes are heavier than KaiTi's, which is thin on
+        // screen. The screen-reading builds first, then the regular ones; GB before the others, for mainland forms.
         // KaiTi ships with Chinese Windows; STKaiti comes with Office. Georgia sets the Latin letters, as for the serif option.
-        public const string KaiFonts="Georgia, KaiTi, STKaiti, SimSun";
-        string BodyFont { get { return pref.Kai?KaiFonts:pref.Serif?SerifFonts:SansFonts; } }
+        public const string KaiFonts="Georgia, LXGW WenKai GB Screen, LXGW WenKai Screen, LXGW WenKai GB, LXGW WenKai, KaiTi, STKaiti, SimSun";
+        // A font chosen in More fonts sets all the text, with SimSun for any character it lacks.
+        string BodyFont { get { string f=ChosenFamily; return f!=null?f+", SimSun":pref.Kai?KaiFonts:pref.Serif?SerifFonts:SansFonts; } }
+        // The font chosen in More fonts, while it is still installed.
+        string ChosenFamily { get { string f=pref.BodyFamily; return f!=null && InstalledFonts().Any(x=>x.Key==f)?f:null; } }
+
+        // Installed fonts that can set a whole book: every Chinese character in GBK, in a regular upright face.
+        // Display fonts that have only the commonest characters are left out. Families that only repeat
+        // another (the UI builds of YaHei and JhengHei, NSimSun) are left out too. Name to show, by family.
+        static List<KeyValuePair<string,string>> installedFonts;
+        static List<KeyValuePair<string,string>> InstalledFonts() {
+            if(installedFonts!=null) return installedFonts;
+            var gbk=System.Text.Encoding.GetEncoding(936);
+            var chars=new List<int>();
+            for(int hi=0x81;hi<=0xFE;hi++) for(int lo=0x40;lo<=0xFE;lo++) {
+                if(lo==0x7F) continue;
+                string s=gbk.GetString(new[]{(byte)hi,(byte)lo});
+                if(s.Length==1 && s[0]>=0x4E00 && s[0]<=0x9FFF) chars.Add(s[0]);
+            }
+            var skip=new HashSet<string>(StringComparer.OrdinalIgnoreCase){"Microsoft YaHei UI","Microsoft JhengHei UI","NSimSun"};
+            var found=new List<KeyValuePair<string,string>>();
+            foreach(var family in Fonts.SystemFontFamilies) {
+                if(skip.Contains(family.Source)) continue;
+                var face=family.GetTypefaces().FirstOrDefault(t=>t.Weight==FontWeights.Normal && t.Style==FontStyles.Normal && t.Stretch==FontStretches.Normal);
+                GlyphTypeface glyphs;
+                try { if(face==null || !face.TryGetGlyphTypeface(out glyphs)) continue; } catch(Exception) { continue; }
+                var map=glyphs.CharacterToGlyphMap;
+                if(!map.ContainsKey('银') || chars.Count(c=>!map.ContainsKey(c))>chars.Count/100) continue;
+                // The simplified Chinese name, else a traditional one (微軟正黑體 has only that), else the family name.
+                string name=null;
+                foreach(var lang in new[]{"zh-cn","zh-sg","zh-tw","zh-hk"}) if(family.FamilyNames.TryGetValue(XmlLanguage.GetLanguage(lang),out name)) break;
+                if(name==null) name=family.Source;
+                found.Add(new KeyValuePair<string,string>(family.Source,name));
+            }
+            installedFonts=found.OrderBy(f=>f.Value,StringComparer.Create(new CultureInfo("zh-CN"),false)).ToList();
+            return installedFonts;
+        }
+        // The installed fonts, each shown in itself, with the chosen one ticked.
+        void FontMenu() {
+            var m=new ContextMenu();
+            string chosen=ChosenFamily;
+            foreach(var f in InstalledFonts()) {
+                string family=f.Key;
+                var item=new MenuItem {Header=new TextBlock {Text=f.Value,FontFamily=new FontFamily(family),FontSize=15},IsCheckable=true,IsChecked=family==chosen,ToolTip=family};
+                item.Click+=delegate { pref.BodyFamily=family; UpdateView(); };
+                m.Items.Add(item);
+            }
+            if(m.Items.Count==0) m.Items.Add(new MenuItem {Header=L("没有找到可用于正文的中文字体","No Chinese font for body text was found"),IsEnabled=false});
+            ShowMenu(m,"MoreFonts");
+        }
         TextBlock Text(string value,double size,string color,string font="Microsoft YaHei UI") {
             return new TextBlock {Text=value,FontFamily=new FontFamily(font),FontSize=size,Foreground=Brush(color),TextWrapping=TextWrapping.Wrap};
         }

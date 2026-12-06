@@ -52,8 +52,11 @@ namespace WRead {
         // reliably fall back from a Latin family to the next one for Chinese characters.
         public static string Serif { get { return Mac ? List(Pick("serif", "Songti SC", "STSong", "Hiragino Mincho ProN"), "Times New Roman") : "Georgia, Noto Serif SC, SimSun"; } }
         public static string Sans { get { return Mac ? List(Pick("sans", "PingFang SC", "Hiragino Sans GB", "Heiti SC"), "Helvetica Neue") : "Segoe UI, Microsoft YaHei UI"; } }
-        public static string Kai { get { return Mac ? (Pick("kai", "Kaiti SC", "STKaiti", "Kaiti TC", "BiauKai") ?? Serif) : "Georgia, KaiTi, STKaiti"; } }
-        public static bool HasKai { get { return !Mac || Pick("kai", "Kaiti SC", "STKaiti", "Kaiti TC", "BiauKai") != null; } }
+        // LXGW WenKai, free and heavier on screen than Kaiti SC, when installed. Its screen-reading builds are left
+        // out here: their author warns they can look smudged on macOS.
+        static readonly string[] KaiNames = { "LXGW WenKai GB", "LXGW WenKai", "Kaiti SC", "STKaiti", "Kaiti TC", "BiauKai" };
+        public static string Kai { get { return Mac ? (Pick("kai", KaiNames) ?? Serif) : "Georgia, KaiTi, STKaiti"; } }
+        public static bool HasKai { get { return !Mac || Pick("kai", KaiNames) != null; } }
         public static string Interface { get { return Mac ? List(Pick("sans", "PingFang SC", "Hiragino Sans GB", "Heiti SC"), "Helvetica Neue") : "Microsoft YaHei UI, Segoe UI"; } }
         public static string Body(Preferences p) { return p.Kai ? Kai : p.Serif ? Serif : Sans; }
     }

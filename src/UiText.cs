@@ -53,6 +53,8 @@ namespace WRead {
             new[] {"ColorError", "请输入六位色值，如 #FFFFFF", "Enter a six-digit colour such as #FFFFFF"},
             new[] {"Layout", "页面布局", "Layout"},
             new[] {"Font", "正文字体", "Font"},
+        new[] {"MoreFonts", "更多字体", "More fonts"},
+        new[] {"MoreFontsTip", "从电脑上已安装的中文字体中选择", "Choose from the Chinese fonts installed on this computer"},
             new[] {"Smaller", "减小字号", "Smaller text"},
             new[] {"Larger", "增大字号", "Larger text"},
             new[] {"Size", "字号", "Text size"},

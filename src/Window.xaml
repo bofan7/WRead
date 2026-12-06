@@ -160,7 +160,10 @@
    </Border>
    <Grid Grid.Column="1" Background="{DynamicResource Desk}">
     <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" CanContentScroll="False" PanningMode="Both">
+    <!-- Page text: Ideal layout, so zoomed pages are drawn again at their size instead of stretched, and greyscale
+         smoothing, so thin strokes (KaiTi especially) have no ClearType colour fringes. -->
+    <ScrollViewer x:Name="Viewport" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" CanContentScroll="False" PanningMode="Both"
+      TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
      <StackPanel x:Name="Pages" Orientation="Horizontal" VerticalAlignment="Top" HorizontalAlignment="Center" Margin="16,21,16,14"/>
     </ScrollViewer>
     <!-- Search bar with the results under it. The list takes the height left in the reading area and scrolls. -->
@@ -312,6 +315,8 @@
       <Border Style="{StaticResource Rule}"/>
       <TextBlock Style="{StaticResource Label}" Text="{DynamicResource T.Font}"/>
       <UniformGrid x:Name="Fonts" Rows="1"/>
+      <!-- Any installed Chinese font that can set a whole book; the three options above stay the quick choices. -->
+      <Button x:Name="MoreFonts" Margin="1.5,6,1.5,0" Padding="9,6" FontSize="12" HorizontalContentAlignment="Left" BorderThickness="1" AutomationProperties.Name="{DynamicResource T.MoreFonts}" ToolTip="{DynamicResource T.MoreFontsTip}"/>
       <DockPanel Margin="0,20,0,0"><StackPanel DockPanel.Dock="Right" Orientation="Horizontal"><Button x:Name="FontDown" Content="−" Padding="9,2" ToolTip="{DynamicResource T.Smaller}"/><TextBlock x:Name="SizeValue" VerticalAlignment="Center" Margin="6,0"/><Button x:Name="FontUp" Content="+" Padding="9,2" ToolTip="{DynamicResource T.Larger}"/></StackPanel><TextBlock Text="{DynamicResource T.Size}" Foreground="{DynamicResource Muted}" VerticalAlignment="Center"/></DockPanel>
       <TextBlock Style="{StaticResource Label}" Text="{DynamicResource T.Spacing}" Margin="0,18,0,9"/>
       <UniformGrid x:Name="Spacing" Rows="1"/>
