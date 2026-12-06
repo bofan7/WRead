@@ -54,6 +54,41 @@
     </Grid>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
+  <Style x:Key="PageMenu" TargetType="ContextMenu">
+   <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/>
+   <Setter Property="FontSize" Value="13"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ContextMenu">
+    <Border Padding="3" CornerRadius="5" Background="{DynamicResource Surface}" BorderBrush="{DynamicResource Line}" BorderThickness="1">
+     <ItemsPresenter/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+   <Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="MenuItem">
+    <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
+     <Border x:Name="Row" Padding="10,5" CornerRadius="3" Background="Transparent">
+      <Grid>
+       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+       <TextBlock x:Name="Shortcut" Grid.Column="1" Text="{TemplateBinding InputGestureText}" Margin="18,0,0,0"
+        VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
+      </Grid>
+     </Border>
+     <ControlTemplate.Triggers>
+      <Trigger Property="IsHighlighted" Value="True">
+       <Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/>
+       <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+       <Setter TargetName="Shortcut" Property="Foreground" Value="{DynamicResource Accent}"/>
+      </Trigger>
+      <Trigger Property="IsEnabled" Value="False">
+       <Setter TargetName="Row" Property="Background" Value="Transparent"/>
+       <Setter Property="Foreground" Value="{DynamicResource Muted}"/>
+       <Setter TargetName="Shortcut" Property="Foreground" Value="{DynamicResource Muted}"/>
+       <Setter TargetName="Row" Property="Opacity" Value=".65"/>
+      </Trigger>
+     </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+   </Style></Setter.Value></Setter>
+  </Style>
   <Style x:Key="PageText" TargetType="TextBox">
    <Setter Property="IsReadOnly" Value="True"/><Setter Property="IsReadOnlyCaretVisible" Value="False"/>
    <Setter Property="IsUndoEnabled" Value="False"/><Setter Property="TextWrapping" Value="Wrap"/>

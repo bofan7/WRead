@@ -52,6 +52,30 @@ class Smoke {
             foreach(var x in VisualDescendants(VisualTreeHelper.GetChild(d,i))) yield return x;
     }
     static void Fire(ButtonBase b) { b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b)); }
+    static async Task CheckPageMenu(Reader reader,bool select) {
+        await reader.Window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+        var body=VisualDescendants(reader.UI<StackPanel>("Pages")).OfType<TextBox>().First(box=>Equals(box.Tag,"body"));
+        body.Select(0,select?1:0);
+        var menu=body.ContextMenu;
+        menu.PlacementTarget=body;
+        menu.IsOpen=true;
+        try {
+            await reader.Window.Dispatcher.InvokeAsync(()=>{},DispatcherPriority.ApplicationIdle);
+            menu.UpdateLayout();
+            var panel=VisualDescendants(menu).OfType<Border>().First();
+            var copy=(MenuItem)menu.Items[0];
+            var all=(MenuItem)menu.Items[1];
+            var shortcut=VisualDescendants(all).OfType<TextBlock>().First(t=>t.Text=="Ctrl+A");
+            var resources=reader.Window.Resources;
+            var bar=reader.UI<Border>("TopBar");
+            Check(panel.Background==bar.Background && panel.BorderBrush==bar.BorderBrush
+                && panel.Background==resources["Surface"]
+                && all.Foreground==resources[all.IsHighlighted?"Accent":"Ink"]
+                && shortcut.Foreground==resources[all.IsHighlighted?"Accent":"Muted"]
+                && copy.IsEnabled==select && (select || copy.Foreground==resources["Muted"]),
+                "page menu matches the toolbar palette and current selection");
+        } finally { menu.IsOpen=false; }
+    }
     static void Layout(Grid root,int width,int height) {
         root.Measure(new Size(width,height));root.Arrange(new Rect(0,0,width,height));root.UpdateLayout();
     }
@@ -583,6 +607,11 @@ class Smoke {
         Fire(shown.UI<CheckBox>("RestReminder"));await Task.Delay(1300);
         Check(!shown.RestOpen,"the reminder can be turned off");
         Reader.RestSeconds=20;
+        Fire((Button)shown.UI<UniformGrid>("Themes").Children[0]);
+        await CheckPageMenu(shown,true);
+        shown.UI<TextBox>("PaperHex").Text="#1D282B";
+        Fire(shown.UI<Button>("ApplyColors"));
+        await CheckPageMenu(shown,false);
         shown.Window.Close();
     }
     [STAThread] static int Main(string[] args) {

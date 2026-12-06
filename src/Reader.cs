@@ -1189,7 +1189,7 @@ namespace WRead {
         // Read-only text box: mouse selection, Ctrl+C / Ctrl+A and a right-click copy menu.
         TextBox Selectable(string value,double size,string color,string font) {
             var box=new TextBox {Style=(Style)Window.Resources["PageText"],Text=value,FontFamily=new FontFamily(font),FontSize=size,Foreground=Brush(color)};
-            var menu=new ContextMenu();
+            var menu=new ContextMenu {Style=(Style)Window.Resources["PageMenu"]};
             var copy=new MenuItem {Header=L("复制","Copy"),InputGestureText="Ctrl+C"}; copy.Click+=delegate { if(Selection.Active) CopySelection(); else box.Copy(); };
             var all=new MenuItem {Header=L("全选本页","Select this page"),InputGestureText="Ctrl+A"}; all.Click+=delegate {Selection.Clear();box.Focus();box.SelectAll();};
             menu.Items.Add(copy); menu.Items.Add(all);
@@ -1230,7 +1230,7 @@ namespace WRead {
                 // Formatted text (Markdown, Word, EPUB…): headings, lists, tables, pictures and formulas.
                 var rich=RichView.Build(part.Blocks,RichLook()); rich.Tag="rich";
                 rich.RequestBringIntoView+=(s,e)=>{e.Handled=true;};
-                var menu=new ContextMenu();
+                var menu=new ContextMenu {Style=(Style)Window.Resources["PageMenu"]};
                 var copy=new MenuItem {Header=L("复制","Copy"),InputGestureText="Ctrl+C",Command=ApplicationCommands.Copy,CommandTarget=rich};
                 var all=new MenuItem {Header=L("全选本页","Select this page"),InputGestureText="Ctrl+A"}; all.Click+=delegate {Selection.Clear();rich.Focus();rich.SelectAll();};
                 menu.Items.Add(copy); menu.Items.Add(all); rich.ContextMenu=menu;
@@ -1292,7 +1292,7 @@ namespace WRead {
             if(layer.Length>0 && PageSelection.SpotOf(layer,0,out start)) Selection.Select(start,new TextSpot(start.Page,start.Part,layer.Length));
         }
         ContextMenu PdfMenu(PdfTextLayer layer) {
-            var menu=new ContextMenu();
+            var menu=new ContextMenu {Style=(Style)Window.Resources["PageMenu"]};
             var copy=new MenuItem {Header=L("复制","Copy"),InputGestureText="Ctrl+C"}; copy.Click+=delegate { CopySelection(); };
             var all=new MenuItem {Header=L("全选本页","Select this page"),InputGestureText="Ctrl+A"}; all.Click+=delegate { SelectPdfPage(layer); };
             menu.Items.Add(copy); menu.Items.Add(all);
