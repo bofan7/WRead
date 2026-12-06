@@ -22,7 +22,19 @@
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
   </Style>
-  <Style TargetType="ToolTip"><Setter Property="FontFamily" Value="Microsoft YaHei UI"/><Setter Property="Padding" Value="8,5"/></Style>
+  <!-- Tooltips in the theme's colours, like the right-click menus (PageMenu), instead of the system's white box. -->
+  <Style TargetType="ToolTip">
+   <Setter Property="FontFamily" Value="Microsoft YaHei UI, Segoe UI"/><Setter Property="FontSize" Value="12"/><Setter Property="Padding" Value="9,5"/>
+   <Setter Property="Background" Value="{DynamicResource Surface}"/><Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource Line}"/><Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="HasDropShadow" Value="False"/>
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ToolTip">
+    <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}"
+     Padding="{TemplateBinding Padding}" CornerRadius="5" SnapsToDevicePixels="True">
+     <ContentPresenter TextElement.Foreground="{TemplateBinding Foreground}"/>
+    </Border>
+   </ControlTemplate></Setter.Value></Setter>
+  </Style>
   <Style x:Key="ScrollArea" TargetType="RepeatButton">
    <Setter Property="Focusable" Value="False"/><Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate></Setter.Value></Setter>
   </Style>
@@ -62,18 +74,23 @@
      <ItemsPresenter/>
     </Border>
    </ControlTemplate></Setter.Value></Setter>
-   <Setter Property="ItemContainerStyle"><Setter.Value><Style TargetType="MenuItem">
+   <!-- The row style is a resource of the menu rather than its ItemContainerStyle, so separators keep their own style. -->
+   <Style.Resources><Style TargetType="MenuItem">
     <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
      <Border x:Name="Row" Padding="10,5" CornerRadius="3" Background="Transparent">
       <Grid>
-       <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-       <ContentPresenter ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
-       <TextBlock x:Name="Shortcut" Grid.Column="1" Text="{TemplateBinding InputGestureText}" Margin="18,0,0,0"
+       <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+       <!-- A tick for the chosen item in menus of choices (More fonts); other menus have no tick column. -->
+       <TextBlock x:Name="Tick" Width="20" Visibility="Collapsed" VerticalAlignment="Center" FontFamily="Segoe MDL2 Assets" FontSize="12"/>
+       <ContentPresenter Grid.Column="1" ContentSource="Header" VerticalAlignment="Center" RecognizesAccessKey="True"/>
+       <TextBlock x:Name="Shortcut" Grid.Column="2" Text="{TemplateBinding InputGestureText}" Margin="18,0,0,0"
         VerticalAlignment="Center" Foreground="{DynamicResource Muted}"/>
       </Grid>
      </Border>
      <ControlTemplate.Triggers>
+      <Trigger Property="IsCheckable" Value="True"><Setter TargetName="Tick" Property="Visibility" Value="Visible"/></Trigger>
+      <Trigger Property="IsChecked" Value="True"><Setter TargetName="Tick" Property="Text" Value="&#xE73E;"/></Trigger>
       <Trigger Property="IsHighlighted" Value="True">
        <Setter TargetName="Row" Property="Background" Value="{DynamicResource Tint}"/>
        <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
@@ -87,7 +104,14 @@
       </Trigger>
      </ControlTemplate.Triggers>
     </ControlTemplate></Setter.Value></Setter>
-   </Style></Setter.Value></Setter>
+   </Style></Style.Resources>
+  </Style>
+  <!-- Every menu (recent files, zoom, more fonts, page text) looks like the page's right-click menu. -->
+  <Style TargetType="ContextMenu" BasedOn="{StaticResource PageMenu}"/>
+  <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+   <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Separator">
+    <Border Height="1" Margin="8,4" Background="{DynamicResource Line}"/>
+   </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="PageText" TargetType="TextBox">
    <Setter Property="IsReadOnly" Value="True"/><Setter Property="IsReadOnlyCaretVisible" Value="False"/>
