@@ -417,6 +417,12 @@ class Smoke {
         Check(manyBook.Find("标题",100).Count==80 && manyBook.Find("正文",10).Count==10 && manyBook.Find("",10).Count==0
             && Book.Sample().Find("银杏",100).Count>0 && txt.Find("天色",100).Count==1,"search counts, limit and empty term");
         Check(Book.Sample().Find("ABC",9).Count==0 && pdf.Find("a",9).Count==0,"no matches and PDF");
+        // Word count as Word gives it: a Chinese character is one word, an English word or number is one, punctuation is none.
+        Check(Book.CountWords("银杏，一枚秋天的折扇。")==9 && Book.CountWords("Ginkgo biloba, 1771 年命名。")==6
+            && Book.CountWords("don't stop well-known")==3 && Book.CountWords("")==0,"word count");
+        // many.txt: 80 chapters "第n章 标题" (5 words: 第, n, 章, 标, 题) each with the text "正文。" (2 words).
+        Check(manyBook.WordCount()==80*(5+2),"book word count adds every page and chapter title: "+manyBook.WordCount());
+        Check(Reader.WordsLabel(3456)=="3,456 字" && Reader.WordsLabel(123456)=="12.3 万字" && Reader.WordsLabel(2500000)=="250 万字","word count label: "+Reader.WordsLabel(123456));
         File.WriteAllText(Path.Combine(dir,"case.txt"),"Chapter 1\nThe Leaf and the leaf.\n",Encoding.UTF8);
         Check((await Book.Open(Path.Combine(dir,"case.txt"))).Find("LEAF",9).Count==2,"search ignores letter case");
         // Results list: the sentence around each match, with the chapter title above the first match of each chapter.

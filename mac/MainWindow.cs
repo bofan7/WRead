@@ -179,9 +179,34 @@ namespace WRead {
             right.Children.Add(readingTime); right.Children.Add(meterText); right.Children.Add(zoomButton);
             DockPanel.SetDock(right, Dock.Right);
             d.Children.Add(right);
+            // The book's word count, then the format and chapter, as on Windows.
+            wordsPart = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, IsVisible = false };
+            wordCount = Plain("", 11, true); wordCount.TextWrapping = TextWrapping.NoWrap; Tip(wordCount, "WordsTip");
+            var rule = new Border { Width = 1, Height = 14, Margin = new Thickness(12, 0), VerticalAlignment = VerticalAlignment.Center };
+            relabel.Add(() => rule.Background = B(pal.Line));
+            wordsPart.Children.Add(wordCount); wordsPart.Children.Add(rule);
+            DockPanel.SetDock(wordsPart, Dock.Left);
+            d.Children.Add(wordsPart);
             status = Plain("", 11, true); status.TextWrapping = TextWrapping.NoWrap; status.TextTrimming = TextTrimming.CharacterEllipsis;
             d.Children.Add(status);
             return d;
+        }
+        StackPanel wordsPart;
+        TextBlock wordCount;
+        public string WordCountText { get { return wordCount == null || !wordsPart.IsVisible ? "" : wordCount.Text ?? ""; } }
+        // Counted in the background, once per book, and shown when done. PDF pages have no text on macOS, so a PDF shows none.
+        void ShowWordCount() {
+            var current = book;
+            if (current == null || wordCount == null) return;
+            wordCount.Text = Text.L("统计字数…", "Counting words…"); wordsPart.IsVisible = true;
+            Task.Run(() => current.WordCount()).ContinueWith(t => {
+                int n = t.Status == TaskStatus.RanToCompletion ? t.Result : 0;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+                    if (current != book) return;
+                    wordsPart.IsVisible = n > 0;
+                    wordCount.Text = Book.WordsLabel(n);
+                });
+            });
         }
 
         Border BuildNav() {
@@ -331,7 +356,7 @@ namespace WRead {
         public void SetLanguage(bool english) {
             pref.Language = english ? "en" : "zh";
             Lang.English = english;
-            Restyle(); BuildNavList(); SearchStatus(); SaveSoon();
+            Restyle(); BuildNavList(); SearchStatus(); ShowWordCount(); SaveSoon();
         }
         public bool English { get { return Lang.English; } }
         public Preferences Settings { get { return pref; } }
@@ -461,7 +486,7 @@ namespace WRead {
             cover.Child = new TextBlock { Text = book.IsSample ? "WRead" : book.Type, Foreground = Brushes.White, FontFamily = new FontFamily("Georgia"), FontSize = book.IsSample ? 10 : 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             ClearSearch(false);
             UpdateTimer();
-            BuildNavList(); Render(); UpdateStatus(); SaveSoon();
+            BuildNavList(); Render(); UpdateStatus(); ShowWordCount(); SaveSoon();
             if (SearchOpen) RunSearch(false);
         }
         string TypeLabel { get { return book.IsSample ? Text.L("示例读本", "Sample") : book.Type; } }

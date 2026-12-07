@@ -46,6 +46,47 @@ namespace WRead {
             book.Pages.Add(new LeafPage("雨后，石阶上的苔", "雨水退去后，背阴的石阶还亮着一层绿。蹲下来，原本平滑的一片颜色变成高低不一的细小枝叶。\n\n我沿石缝画了一条线，把有水和将干的两处分别涂上颜色。手记里的绿色从来不够用，一支铅笔反而能记下更多层次。\n\n离开时我绕开那一级台阶，让这片小小的风景留在原处。"));
             return book;
         }
+        // Words in the whole book, counted as Word does: each Chinese (or Japanese or Korean) character is one,
+        // each run of letters or digits is one, and punctuation and spaces count for nothing. Chapter titles count once.
+        // Worked out once; a PDF's pages must have their text first (PdfTextRead on Windows).
+        int words = -1;
+        public int WordCount() {
+            if (words < 0) {
+                long n = 0;
+                foreach (var p in Pages) { if (p.StartsChapter) n += CountWords(p.Heading); n += CountWords(p.Body); }
+                words = (int)Math.Min(int.MaxValue, n);
+            }
+            return words;
+        }
+        // For the bottom bar: 3,456 字 or 12.3 万字 (1,234 万字 for very long books); 123,456 words in English.
+        public static string WordsLabel(int n) {
+            var c = System.Globalization.CultureInfo.InvariantCulture;
+            if (Lang.English) return n.ToString("N0", c) + (n == 1 ? " word" : " words");
+            if (n < 10000) return n.ToString("N0", c) + " 字";
+            double wan = n / 10000.0;
+            return (wan < 1000 ? wan.ToString("0.#", c) : Math.Round(wan).ToString("N0", c)) + " 万字";
+        }
+        public static int CountWords(string text) {
+            if (string.IsNullOrEmpty(text)) return 0;
+            int n = 0;
+            bool inWord = false;
+            for (int i = 0; i < text.Length; i++) {
+                char c = text[i];
+                bool wide = (c >= 0x3400 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) || (c >= 0x3040 && c <= 0x30FF) || (c >= 0xAC00 && c <= 0xD7AF);
+                if (char.IsHighSurrogate(c) && i + 1 < text.Length && char.IsLowSurrogate(text[i + 1])) {
+                    int code = char.ConvertToUtf32(c, text[i + 1]); i++;
+                    // Rare characters (CJK extensions B and later) are written as two UTF-16 units.
+                    if (code >= 0x20000 && code <= 0x3FFFF) { n++; inWord = false; continue; }
+                    if (!inWord) n++; inWord = true; continue;
+                }
+                if (wide) { n++; inWord = false; }
+                else if (char.IsLetterOrDigit(c)) { if (!inWord) n++; inWord = true; }
+                // An apostrophe or hyphen between letters keeps a word together: don't, well-known.
+                else if ((c == '\'' || c == '\u2019' || c == '-') && inWord && i + 1 < text.Length && char.IsLetterOrDigit(text[i + 1])) { }
+                else inWord = false;
+            }
+            return n;
+        }
         public static async Task<Book> Open(string path) {
             var book = new Book { Key = Path.GetFullPath(path), Title = Path.GetFileNameWithoutExtension(path), Type = Path.GetExtension(path).TrimStart('.').ToUpperInvariant() };
             switch (Formats.Kind(book.Type)) {

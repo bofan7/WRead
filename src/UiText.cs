@@ -54,6 +54,7 @@ namespace WRead {
             new[] {"Layout", "页面布局", "Layout"},
             new[] {"Font", "正文字体", "Font"},
         new[] {"MoreFonts", "更多字体", "More fonts"},
+        new[] {"WordsTip", "全书字数：每个汉字算一个字，每个英文单词或一串数字算一个字，标点和空格不算", "Words in the whole book: each Chinese character counts as one, as does each English word or number; punctuation and spaces do not"},
         new[] {"MoreFontsTip", "从电脑上已安装的中文字体中选择", "Choose from the Chinese fonts installed on this computer"},
             new[] {"Smaller", "减小字号", "Smaller text"},
             new[] {"Larger", "增大字号", "Larger text"},

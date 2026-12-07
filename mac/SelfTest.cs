@@ -62,6 +62,8 @@ namespace WRead {
                 // Chapters
                 w.ActivateTab(0); await Wait(300);
                 Check(w.CurrentBook.Pages.Count >= 3 && w.ContentsCount >= 3, "chapters found in the TXT book: " + w.ContentsCount);
+                await Until(() => w.WordCountText.EndsWith("字"), 3000);
+                Check(w.WordCountText == Book.WordsLabel(w.CurrentBook.WordCount()) && w.CurrentBook.WordCount() > 0, "word count in the bottom bar: " + w.WordCountText);
                 w.Go(2); await Wait(300);
                 Check(w.CurrentPage == 2, "go to a page");
                 Shot(w, folder, "mac-reading");

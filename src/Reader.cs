@@ -146,6 +146,7 @@ namespace WRead {
             ApplyLanguage();
             // Text built in code is redrawn: options, status, contents, tabs, search and the rest reminder.
             UI<TextBlock>("BookMeta").Text=TypeLabel+"  ·  "+book.Count+L(" 页"," pages");
+            ShowWordCount();
             UpdateView(); BuildNav(); StyleTabs(); SearchStatus(); ShowReadingTime(); FullScreenText();
             if(ConverterOpen) { ConverterOptions(); ShowSource(); RefreshChapters(false); }
             if(restOpen) {
@@ -621,6 +622,7 @@ namespace WRead {
             Window.Title=book.Title+" · WRead";
             UI<TextBlock>("SideTitle").Text=book.Title;
             UI<TextBlock>("BookMeta").Text=TypeLabel+"  ·  "+book.Count+L(" 页"," pages");
+            ShowWordCount();
             var cover=UI<Border>("Cover");
             cover.Child=book.IsSample?(UIElement)new Botany(true):new TextBlock { Text=book.Type, Foreground=Brushes.White,FontFamily=new FontFamily("Georgia"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
             if(pref.Layout!=0)UI<ScrollViewer>("Viewport").ScrollToTop();
@@ -1068,6 +1070,28 @@ namespace WRead {
             list.SelectedItem=item; if(item!=null) list.ScrollIntoView(item);
             updating=false;
         }
+        // The book's word count in the bottom bar. Counted in the background, once per book; a PDF's text is read first.
+        // The first book is shown while the window is made, before the dispatcher runs, when an await would not
+        // come back to this thread; so the result is handed to the window's dispatcher explicitly.
+        void ShowWordCount() {
+            var current=book;
+            var part=UI<StackPanel>("WordsPart");
+            // Until this book is counted, so the last book's count is not left showing.
+            UI<TextBlock>("WordCount").Text=L("统计字数…","Counting words…"); part.Visibility=Visibility.Visible;
+            Task.Run(()=>{
+                if(current.Pdf!=null) current.PdfTextRead.Wait();
+                return current.WordCount();
+            }).ContinueWith(t=>{
+                int n=t.Status==TaskStatus.RanToCompletion?t.Result:0;
+                Window.Dispatcher.BeginInvoke(new Action(()=>{
+                    if(current!=book) return;
+                    // A scanned PDF has no text to count.
+                    part.Visibility=n>0?Visibility.Visible:Visibility.Collapsed;
+                    UI<TextBlock>("WordCount").Text=WordsLabel(n);
+                }));
+            });
+        }
+        public static string WordsLabel(int n) { return Book.WordsLabel(n); }
         void UpdateStatus() {
             UI<TextBox>("PageEntry").Text=(page+1).ToString(); UI<TextBlock>("Total").Text="/ "+book.Count;
             UI<Button>("Back").IsEnabled=page>0; UI<Button>("Next").IsEnabled=page+Step<book.Count;
