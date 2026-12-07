@@ -308,7 +308,13 @@ namespace WRead {
             // Clicking back into the box shows the list again.
             searchBox.GotFocus += delegate { ShowResults(true); };
             searchBox.AddHandler(PointerPressedEvent, (s, e) => ShowResults(true), Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            searchTimer.Tick += delegate { RunSearch(false); };
+            // Avalonia raises TextChanged a moment after the text is set, so the timer can start after a search for
+            // the same text has already run. Searching again would forget the match being shown, so only search
+            // when the text or the book has changed since.
+            searchTimer.Tick += delegate {
+                searchTimer.Stop();
+                if (searchedQuery != (searchBox.Text ?? "") || searchedBook != book) RunSearch(false);
+            };
             searchCount = Plain("", 12, true); searchCount.MinWidth = 64; searchCount.TextAlignment = TextAlignment.Center; searchCount.Margin = new Thickness(8, 0, 4, 0); searchCount.TextWrapping = TextWrapping.NoWrap;
             searchPrev = Glyph(Icons.Up, () => FindNext(-1), "PrevMatchTip", 12);
             searchNext = Glyph(Icons.Down, () => FindNext(1), "NextMatchTip", 12);
