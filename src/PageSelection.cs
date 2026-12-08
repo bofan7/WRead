@@ -31,7 +31,8 @@ namespace WRead {
         readonly Func<Book> book;
         readonly Func<IEnumerable<FrameworkElement>> boxes;
         readonly Func<Brush> accent;
-        readonly DispatcherTimer scroll = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(30) };
+        // Input priority: at the default Background priority the redrawing during a drag holds the timer back to a few ticks a second.
+        readonly DispatcherTimer scroll = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(30) };
         TextSpot anchor, focus;
         FrameworkElement anchorBox;
         System.Windows.Documents.TextPointer anchorPointer;
@@ -93,24 +94,33 @@ namespace WRead {
 
         void Tick() {
             if (Mouse.LeftButton != MouseButtonState.Pressed) { dragging = false; scroll.Stop(); Release(); return; }
-            // Holding the pointer above or below the reading area scrolls it, faster the further out it is.
+            // Holding the pointer near the top or bottom of the reading area, or beyond it, scrolls it, faster the further out it is.
+            // This works from the first page on, not only once the selection has reached a second page.
             double y = Mouse.GetPosition(viewer).Y, h = viewer.ViewportHeight;
-            double over = y < 0 ? y : y > h ? y - h : 0;
-            if (over == 0 || !Active) return;
-            viewer.ScrollToVerticalOffset(viewer.VerticalOffset + Math.Sign(over) * Math.Min(48, 4 + Math.Abs(over) * .4));
+            // The band just inside the top and bottom edges counts too, since a maximised window leaves little room below.
+            double band = Math.Min(EdgeBand, h / 6);
+            double over = y < band ? y - band : y > h - band ? y - (h - band) : 0;
+            if (over == 0 || h <= 0) return;
+            double before = viewer.VerticalOffset;
+            viewer.ScrollToVerticalOffset(before + Math.Sign(over) * Math.Min(60, 6 + Math.Abs(over) * .6));
             viewer.UpdateLayout();
-            Update();
+            if (viewer.VerticalOffset == before) return;
+            // The text moved under a still pointer, which the text box does not notice, so the selection is taken over here.
+            Update(true);
         }
 
         // Follows the pointer. Returns true once the selection has left its first page and is handled here.
-        bool Update() {
+        // How far in from the top and bottom of the reading area holding the pointer scrolls it, in pixels.
+        public const double EdgeBand = 36;
+        // force takes over a selection still inside its first page, as when the page scrolls under the pointer.
+        bool Update(bool force = false) {
             FrameworkElement box; int index;
             if (!Locate(out box, out index)) return Active;
             TextSpot spot;
             if (!SpotOf(box, index, out spot)) return Active;
             if (!Active) {
                 // Still inside the first page: a text box or formatted page handles it. A PDF page waits for a move.
-                if (spot.SameBox(anchor) && !(anchorBox is PdfTextLayer)) return false;
+                if (!force && spot.SameBox(anchor) && !(anchorBox is PdfTextLayer)) return false;
                 if (spot.CompareTo(anchor) == 0) return false;
                 Active = true;
                 // The painted selection replaces the box's own one, so both ends look the same.
