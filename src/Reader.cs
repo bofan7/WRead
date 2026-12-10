@@ -287,7 +287,9 @@ namespace WRead {
             Window.SizeChanged += (s,e) => { if (e.WidthChanged) Panels(); QueueRender(); };
             UI<ScrollViewer>("Viewport").SizeChanged += delegate { QueueRender(); };
             var viewport=UI<ScrollViewer>("Viewport");
+            // A tooltip closes when the mouse moves; scrolling moves the page under a still pointer instead, so it is closed here.
             viewport.ScrollChanged += (s,e) => {
+                if(e.VerticalChange!=0 || e.HorizontalChange!=0) ClosePageTips();
                 if(hCentre>=0 && (e.ExtentWidthChange!=0 || e.ViewportWidthChange!=0)) {
                     double c=hCentre; hCentre=-1;
                     if(viewport.ScrollableWidth>0) viewport.ScrollToHorizontalOffset(Math.Max(0,Math.Min(viewport.ScrollableWidth,c*viewport.ExtentWidth-viewport.ViewportWidth/2)));
@@ -1053,6 +1055,19 @@ namespace WRead {
             UI<Button>("ContentsTab").Background=!marks?Brush("Surface"):Brushes.Transparent;
             UI<Button>("MarksTab").Background=marks?Brush("Surface"):Brushes.Transparent;
             updating=false; SyncNav();
+        }
+        // Closes the open tooltips of things on the pages: the book title in a page's header, a link, a picture.
+        // Each open tooltip or menu has a small window of its own; the main window is skipped.
+        void ClosePageTips() {
+            var viewport=UI<ScrollViewer>("Viewport");
+            foreach(var source in PresentationSource.CurrentSources.OfType<System.Windows.Interop.HwndSource>().ToList()) {
+                var root=source.RootVisual;
+                if(root==null || root==Window) continue;
+                var tip=root as ToolTip ?? Child<ToolTip>(root);
+                if(tip==null || !tip.IsOpen) continue;
+                var owner=tip.PlacementTarget as Visual;
+                if(owner==null || owner.IsDescendantOf(viewport)) tip.IsOpen=false;
+            }
         }
         static T Child<T>(DependencyObject d) where T:DependencyObject {
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(d);i++) {
