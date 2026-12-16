@@ -167,11 +167,82 @@ class Smoke {
         p.ReadingDay="2026-03-01";p.ReadingSeconds=5000;
         Check(restarted.Today==TimeSpan.Zero,"time saved on an earlier day starts again from zero");
     }
+    // Two independent copies of the serializer and mutex, sharing only the settings folder.
+    static int SaveFromChild(string dir) {
+        var prefs=Preferences.Read(dir);
+        var book=prefs.Recent.Single();
+        book.Page=24;
+        book.Marks.Add(12);
+        book.Notes.Add(new BookmarkNote {Page=12,Text="child"});
+        prefs.ReadingSeconds+=7;
+        prefs.Save();
+        return 0;
+    }
+    static void CheckSharedSettings(string dir) {
+        var prefs=Preferences.Read(dir);
+        var book=new History {Path="shared",Page=3};
+        prefs.Recent.Add(book);
+        prefs.ReadingDay="2026-12-15";
+        prefs.ReadingSeconds=10;
+        prefs.Save();
+        var start=new ProcessStartInfo(typeof(Smoke).Assembly.Location,"--save-child \""+dir+"\"") {
+            CreateNoWindow=true,UseShellExecute=false
+        };
+        using(var child=Process.Start(start)) {
+            Check(child.WaitForExit(15000) && child.ExitCode==0,"second process saved the shared book");
+        }
+        book.Page=9;book.Offset=.5;book.Character=320;
+        book.Marks.Add(5);
+        prefs.ReadingSeconds+=11;
+        prefs.Save();
+        var result=Preferences.Read(dir);
+        var saved=result.Recent.Single();
+        Check(saved.Page==9 && saved.Character==320 && saved.Offset==.5 && result.ReadingSeconds==28
+            && saved.Marks.OrderBy(n=>n).SequenceEqual(new[]{5,12}),"processes merge bookmarks and elapsed time");
+        var stale=Preferences.Read(dir);
+        saved.Offset=.7;saved.Character=500;
+        saved.Marks.Remove(12);saved.Notes.Clear();result.Save();
+        stale.Recent[0].Page=10;
+        stale.Recent[0].Notes.Single().Text="edit in another window";
+        stale.Save();
+        saved=Preferences.Read(dir).Recent.Single();
+        Check(saved.Page==10 && saved.Character==320 && saved.Offset==.5 && !saved.Notes.Any(),
+            "a location stays together and a deleted bookmark leaves no orphaned note");
+    }
     static async Task Run(string[] args) {
         ChapterChecks();TimerChecks();
         var dir=Path.Combine(Path.GetTempPath(),"WRead-"+Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
+        CheckSharedSettings(Path.Combine(dir,"processes"));
         Fixtures(dir);var prefs=Preferences.Read(dir);
+        var edgePath=Path.Combine(dir,"boundary.txt");
+        File.WriteAllText(edgePath,new string('甲',1098)+"银河渡口"+new string('乙',35000));
+        var boundary=await Book.Open(edgePath);
+        var cross=new SearchIndex(boundary,"银河渡口");
+        Check(cross.Count==1 && cross[0].Start==1098 && cross.Continuation(1)==2
+            && boundary.Snippet(cross[0],4).Match=="银河渡口","search and preview across a text page break");
+        var common=new SearchIndex(boundary,"乙");
+        Check(common.Count==35000 && common.First(9999).Count==9999 && common[common.FirstOnPage(22)].Page==22,
+            "navigation beyond the preview limit");
+        var separate=new Book();
+        separate.Pages.Add(new LeafPage("A","银河")); separate.Pages.Add(new LeafPage("B","渡口"));
+        Check(separate.Find("银河渡口",10).Count==0,"no match across chapter boundaries");
+        string folder=Path.Combine(dir,"concurrent");
+        var one=Preferences.Read(folder);
+        var two=Preferences.Read(folder);
+        one.Recent.Add(new History {Path="demo",Page=8,Marks=new List<int>{1,3}});
+        one.Save();two.FontSize=23;two.Save();
+        var left=Preferences.Read(folder);
+        var right=Preferences.Read(folder);
+        Check(left.FontSize==23 && left.Recent.Single().Page==8,"two windows preserve history and settings");
+        left.Recent[0].Marks.Remove(1);left.Save();
+        right.Recent[0].Marks.Add(7);right.Save();
+        Check(Preferences.Read(folder).Recent.Single().Marks.SequenceEqual(new[]{3,7}),"simultaneous bookmark add and removal");
+        File.WriteAllText(Path.Combine(folder,"reader.xml"),"<damaged");
+        var recovered=Preferences.Read(folder);
+        Check(recovered.Recent.Single().Marks.SequenceEqual(new[]{3}),"restore last valid backup");
+        recovered.Save();
+        Check(Preferences.Read(folder).Recent.Single().Page==8,"repair settings after recovery");
         // Settings saved under the old LeafReader name carry over, and are then saved under the new one.
         var oldPrefs=new Preferences{DirectoryPath=Path.Combine(dir,"old"),FontSize=24};oldPrefs.Tabs.Add(@"C:\书\a.txt");oldPrefs.Save();
         var moved=Preferences.Read(Path.Combine(dir,"new"),Path.Combine(dir,"old"));
@@ -613,6 +684,34 @@ class Smoke {
         Fire(shown.UI<CheckBox>("RestReminder"));await Task.Delay(1300);
         Check(!shown.RestOpen,"the reminder can be turned off");
         Reader.RestSeconds=20;
+        await shown.Load(edgePath);
+        await Task.Delay(300);
+        shown.Go(22);await Task.Delay(150);
+        shown.OpenSearch();shown.UI<TextBox>("SearchBox").Text="乙";
+        for(int i=0;i<100 && shown.Results.Count!=9999;i++) await Task.Delay(30);
+        shown.FindNext(1);await Task.Delay(100);
+        Check(shown.UI<TextBox>("PageEntry").Text=="23","F3 continues from the reading page beyond 9999 hits");
+        shown.CloseSearch();
+        shown.OpenSearch();shown.UI<TextBox>("SearchBox").Text="银河渡口";
+        for(int i=0;i<100 && shown.Results.Count!=1;i++) await Task.Delay(30);
+        shown.ShowResult(0);await Task.Delay(150);
+        Check(shown.UI<TextBox>("PageEntry").Text=="1","jump to split phrase");
+        var painted=VisualDescendants(shown.UI<StackPanel>("Pages")).OfType<TextBox>()
+            .Where(t=>Equals(t.Tag,"body")).Select(MatchMarks.Of).Where(m=>m!=null).ToList();
+        Check(painted.Any(m=>m.Current==1098) && painted.Any(m=>m.Current==-2),
+            "active search highlight spans both pages");
+        shown.Travel(true);await Task.Delay(150);
+        Check(shown.UI<TextBox>("PageEntry").Text=="23","return to pre-search location");
+        shown.Travel(false);await Task.Delay(150);
+        Check(shown.UI<TextBox>("PageEntry").Text=="1","forward returns to the split match");
+        shown.Travel(true);await Task.Delay(150);
+        var own=shown.UI<CheckBox>("OwnStyle");
+        Fire(own);Fire((Button)shown.UI<UniformGrid>("Widths").Children[2]);
+        Fire((Button)shown.UI<UniformGrid>("Gaps").Children[1]);await Task.Delay(250);
+        Check(VisualDescendants(shown.UI<StackPanel>("Pages")).OfType<RichPage>().Any(),"paragraph spacing renders plain text");
+        shown.NextTab(1);shown.NextTab(-1);await Task.Delay(250);
+        Check(own.IsChecked==true && VisualDescendants(shown.UI<StackPanel>("Pages")).OfType<RichPage>().Any(),"per-book typography survives tab switching");
+        Fire(own);await Task.Delay(200);
         Fire((Button)shown.UI<UniformGrid>("Themes").Children[0]);
         await CheckPageMenu(shown,true);
         shown.UI<TextBox>("PaperHex").Text="#1D282B";
@@ -621,6 +720,7 @@ class Smoke {
         shown.Window.Close();
     }
     [STAThread] static int Main(string[] args) {
+        if(args.Length==2 && args[0]=="--save-child") return SaveFromChild(args[1]);
         var app=new Application { ShutdownMode=ShutdownMode.OnExplicitShutdown };
         int result=0;
         app.Dispatcher.BeginInvoke(new Action(async delegate {

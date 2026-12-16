@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using System.Text.RegularExpressions;
 
 namespace WRead {
@@ -54,7 +53,7 @@ namespace WRead {
         static readonly Regex RomanList = new Regex("^(?<n>[IVXLCDM]{1,8})(?:(?<sep>\\.)|(?<sep>\\s)\\s*(?=[A-Z])|$)", Fast);
         static readonly Regex Roman = new Regex("^M{0,4}(?:CM|CD|D?C{0,3})(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})$", FastNoCase);
 
-        class Candidate { public int Line, Number; public long Position; public string Style, Text; }
+        class Candidate { public int Number, Position; public string Style, Text; }
 
         // The cleaned heading if the line is a heading on its own, otherwise null.
         // Bare numbering is not included because it depends on the rest of the book.
@@ -64,43 +63,47 @@ namespace WRead {
         }
 
         public static List<TextChapter> Split(string text, string title) {
-            string[] lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
-            var heads = new string[lines.Length];
+            // Keep only heading offsets. Splitting every line and joining each
+            // chapter again used several extra copies of large TXT documents.
+            text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            var heads = new SortedDictionary<int,string>();
             var candidates = new List<Candidate>();
-            int found = 0;
-            long position = 0;
-            for (int i = 0; i < lines.Length; i++) {
-                string line = lines[i];
-                // Most body lines contain a full stop, which rules them out before any regex work.
-                if (line.Length > 0 && line.Length <= MaxHeading * 3 && line.IndexOf('。') < 0) {
-                    string s = Clean(line);
+            for (int start = 0; start < text.Length;) {
+                int end = text.IndexOf('\n', start);
+                if (end < 0) end = text.Length;
+                int length = end - start;
+                if (length > 0 && length <= MaxHeading * 3 && text.IndexOf('。', start, length) < 0) {
+                    string clean = Clean(text.Substring(start, length));
                     int number; string style;
-                    if (IsHeading(s)) { heads[i] = s; found++; }
-                    else if (TryNumbered(s, out number, out style))
-                        candidates.Add(new Candidate { Line = i, Number = number, Position = position, Style = style, Text = s });
+                    if (IsHeading(clean)) heads[start] = clean;
+                    else if (TryNumbered(clean, out number, out style))
+                        candidates.Add(new Candidate { Number = number, Position = start, Style = style, Text = clean });
                 }
-                position += line.Length + 1;
+                start = end + 1;
             }
             var numbered = PickNumbering(candidates);
-            if (numbered != null && numbered.Count > found) foreach (var c in numbered) heads[c.Line] = c.Text;
+            if (numbered != null && numbered.Count > heads.Count)
+                foreach (var c in numbered) heads[c.Position] = c.Text;
 
             var chunks = new List<TextChapter>();
             string heading = title;
-            bool detected = false;
-            var body = new StringBuilder();
-            for (int i = 0; i < lines.Length; i++) {
-                if (heads[i] == null) { body.Append(lines[i]).Append('\n'); continue; }
-                Flush(chunks, heading, body, detected);
-                heading = heads[i]; detected = true;
+            int bodyStart = 0;
+            foreach (var head in heads) {
+                AddChapter(chunks, heading, text, bodyStart, head.Key);
+                heading = head.Value;
+                int newline = text.IndexOf('\n', head.Key);
+                bodyStart = newline < 0 ? text.Length : newline + 1;
             }
-            Flush(chunks, heading, body, detected);
+            AddChapter(chunks, heading, text, bodyStart, text.Length);
             return Tidy(chunks);
         }
 
-        static void Flush(List<TextChapter> chunks, string heading, StringBuilder body, bool detected) {
-            string text = body.ToString().Trim();
-            body.Clear();
-            if (detected || text.Length > 0) chunks.Add(new TextChapter { Heading = heading, Body = text, Detected = detected });
+        static void AddChapter(List<TextChapter> chapters, string heading, string text, int start, int end) {
+            bool detected = start > 0;
+            while (start < end && char.IsWhiteSpace(text[start])) start++;
+            while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
+            if (detected || start < end)
+                chapters.Add(new TextChapter { Heading = heading, Body = text.Substring(start, end - start), Detected = detected });
         }
 
         static List<TextChapter> Tidy(List<TextChapter> chunks) {

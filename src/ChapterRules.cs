@@ -92,6 +92,12 @@ namespace WRead {
             return Tidy(chunks);
         }
 
+        static void Flush(List<TextChapter> chunks, string heading, StringBuilder body, bool detected) {
+            string text = body.ToString().Trim();
+            body.Clear();
+            if (detected || text.Length > 0) chunks.Add(new TextChapter { Heading = heading, Body = text, Detected = detected });
+        }
+
         // Equal parts by length, cut at line ends and named 第一部分, 第二部分, …; one part keeps the book title.
         static List<TextChapter> SplitLength(string[] lines, string title, int parts) {
             long total = lines.Sum(l => (long)l.Length + 1);

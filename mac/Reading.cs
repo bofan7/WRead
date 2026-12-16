@@ -277,7 +277,7 @@ namespace WRead {
         Button searchPrev, searchNext;
         // Matches for searchedQuery in searchedBook, and the one shown (-1 until one is chosen).
         // results lists the same matches under the search box; resultsOpen is whether that list is wanted.
-        List<SearchHit> hits = new List<SearchHit>();
+        SearchIndex hits = new SearchIndex();
         List<SearchResult> results = new List<SearchResult>();
         ListBox resultsList;
         bool resultsOpen;
@@ -396,37 +396,42 @@ namespace WRead {
             ShowResults(true);
         }
         public void CloseSearch() {
-            searchTimer.Stop(); ++searchVersion;
+            searchTimer.Stop(); ++searchVersion; searching = false;
             ClearSearch(true);
             searchBar.IsVisible = false;
             viewer.Focus();
         }
         void ClearSearch(bool repaint) {
-            hits = new List<SearchHit>(); hitIndex = -1; searchedQuery = null; searchedBook = null;
+            hits = new SearchIndex(); hitIndex = -1; searchedQuery = null; searchedBook = null;
             SetResults(new List<SearchResult>());
             if (repaint) MarkAll();
         }
         public string SearchText { get { return searchBox.Text; } set { searchBox.Text = value; } }
+        bool searching;
+        int pendingDirection;
         async void RunSearch(bool jump) { await Search(jump); }
         // Finds the matches and lists them; jump also moves to the first one from the reading position (⌘G before the list was ready).
         public async Task Search(bool jump) {
+            searching = true;
+            pendingDirection = jump ? 1 : 0;
             searchTimer.Stop();
             string query = searchBox.Text ?? "";
             var current = book;
             int version = ++searchVersion;
             // The old list stays up while searching, so it does not flicker between keystrokes.
-            hits = new List<SearchHit>(); hitIndex = -1; searchedQuery = query; searchedBook = current;
+            hits = new SearchIndex(); hitIndex = -1; searchedQuery = query; searchedBook = current;
             MarkAll();
             var rows = new List<SearchResult>();
             if (query.Length > 0 && !current.IsPdf) {
                 searchCount.Text = Text.L("搜索中…", "Searching…");
-                var done = await Task.Run(() => { var found = current.Find(query, MaxHits); return Tuple.Create(found, current.Results(found, query.Length)); });
-                if (version != searchVersion) return;
+                var done = await Task.Run(() => { var found = new SearchIndex(current, query); return Tuple.Create(found, current.Results(found.First(MaxHits), query.Length)); });
+                if (version != searchVersion || query != (searchBox.Text ?? "")) return;
                 hits = done.Item1; rows = done.Item2;
             }
+            searching = false;
             SetResults(rows);
             SearchStatus();
-            if (jump) FindNext(1); else MarkAll();
+            if (pendingDirection != 0) FindNext(pendingDirection); else MarkAll();
         }
         void SetResults(List<SearchResult> rows) {
             results = rows;
@@ -454,17 +459,18 @@ namespace WRead {
             Dispatcher.UIThread.Post(() => { var c = resultsList.ContainerFromIndex(i); if (c != null) c.Focus(NavigationMethod.Directional); }, DispatcherPriority.Loaded);
         }
         public void FindNext(int direction) {
-            if (searchedQuery != (searchBox.Text ?? "") || searchedBook != book) { RunSearch(true); return; }
+            if (searchedQuery != (searchBox.Text ?? "") || searchedBook != book) RunSearch(false);
+            if (searching) { pendingDirection = direction; return; }
             if (hits.Count == 0) return;
             int next;
             if (hitIndex >= 0) next = (hitIndex + direction + hits.Count) % hits.Count;
-            else if (direction > 0) { next = hits.FindIndex(h => h.Page >= page); if (next < 0) next = 0; }
-            else { next = hits.FindLastIndex(h => h.Page < page); if (next < 0) next = hits.Count - 1; }
+            else if (direction > 0) { next = hits.FirstOnPage(page); if(next==hits.Count) next = 0; }
+            else { next = hits.FirstOnPage(page)-1; if (next < 0) next = hits.Count - 1; }
             ShowResult(next);
         }
         // Goes to match number index (a result clicked in the list, or the next one) and puts the list away.
         public void ShowResult(int index) {
-            if (index < 0 || index >= hits.Count) return;
+            if (index < 0 || index >= hits.Count || searchedQuery != (searchBox.Text ?? "")) return;
             hitIndex = index;
             bool inList = resultsList.IsKeyboardFocusWithin;
             ShowResults(false); SearchStatus();
@@ -489,7 +495,7 @@ namespace WRead {
             if (searchCount == null || book == null) return;
             string query = searchBox.Text ?? "";
             searchCount.Text = query.Length == 0 ? "" : book.IsPdf ? Text.L("PDF 不支持", "Not for PDF") : hits.Count == 0 ? Text.L("无结果", "No results")
-                : (hitIndex < 0 ? "" : (hitIndex + 1) + " / ") + hits.Count + (hits.Count >= MaxHits ? "+" : "") + (hitIndex < 0 ? Text.L(" 个结果", " results") : "");
+                : (hitIndex < 0 ? "" : (hitIndex + 1) + " / ") + hits.Count  + (hitIndex < 0 ? Text.L(" 个结果", " results") : "");
             searchPrev.IsEnabled = searchNext.IsEnabled = hits.Count > 0;
         }
         void MarkAll() {
@@ -498,18 +504,68 @@ namespace WRead {
         }
         // Marks the matches in one text block; the current match is darker.
         void Mark(SelectableTextBlock block, int n, string text, bool heading) {
-            var mine = searchedQuery == null || searchedBook != book ? new List<KeyValuePair<int, bool>>()
-                : hits.Select((h, i) => new { h, i }).Where(x => x.h.Page == n && x.h.InHeading == heading).Select(x => new KeyValuePair<int, bool>(x.h.Start, x.i == hitIndex)).ToList();
+            var mine = new List<KeyValuePair<int, bool>>();
+            if (searchedQuery != null && searchedBook == book) {
+                int first = hits.FirstOnPage(n);
+                if (!heading && hits.Continuation(n) > 0)
+                    mine.Add(new KeyValuePair<int, bool>(hits.Continuation(n) - searchedQuery.Length, first - 1 == hitIndex));
+                for (int i = first; i < hits.FirstOnPage(n + 1); i++)
+                    if (hits[i].InHeading == heading) mine.Add(new KeyValuePair<int, bool>(hits[i].Start, i == hitIndex));
+            }
+            if (!heading && book.Pages[n].Blocks != null) {
+                RenderFormatted(block, book.Pages[n], mine);
+                return;
+            }
             if (mine.Count == 0) { if (block.Inlines != null && block.Inlines.Count > 0) { block.Inlines = null; block.Text = text; } return; }
             int len = searchedQuery.Length, pos = 0;
             var inlines = new InlineCollection();
             foreach (var m in mine.OrderBy(m => m.Key)) {
                 if (m.Key > pos) inlines.Add(new Run(text.Substring(pos, m.Key - pos)));
-                inlines.Add(new Run(text.Substring(m.Key, len)) { Background = Faded(pal.Accent, m.Value ? .45 : .2) });
-                pos = m.Key + len;
+                int start = Math.Max(0, m.Key);
+                int end = Math.Min(text.Length, m.Key + len);
+                inlines.Add(new Run(text.Substring(start, end - start)) { Background = Faded(pal.Accent, m.Value ? .45 : .2) });
+                pos = end;
             }
             if (pos < text.Length) inlines.Add(new Run(text.Substring(pos)));
             block.Text = null; block.Inlines = inlines;
+        }
+        // Keep text positions identical to RichText.Plain for search and selection.
+        void RenderFormatted(SelectableTextBlock block, LeafPage leaf, List<KeyValuePair<int, bool>> marks) {
+            var runs = new InlineCollection();
+            int offset = 0, match = 0;
+            bool first = true;
+            void Append(string text, InlineStyle style, BlockKind kind) {
+                int pos = 0;
+                while (pos < text.Length) {
+                    while (match < marks.Count && marks[match].Key + searchedQuery.Length <= offset) match++;
+                    bool active = match < marks.Count && marks[match].Key <= offset;
+                    int length = text.Length - pos;
+                    if (match < marks.Count)
+                        length = Math.Min(length, marks[match].Key + (active ? searchedQuery.Length : 0) - offset);
+                    var run = new Run(text.Substring(pos, length));
+                    if (kind == BlockKind.Heading || style.HasFlag(InlineStyle.Bold)) run.FontWeight = FontWeight.Bold;
+                    if (kind == BlockKind.Heading) run.FontSize = pref.FontSize * 1.2;
+                    if (style.HasFlag(InlineStyle.Italic)) run.FontStyle = FontStyle.Italic;
+                    if (kind == BlockKind.Code || style.HasFlag(InlineStyle.Code)) run.FontFamily = new FontFamily("Menlo, Consolas");
+                    if (kind == BlockKind.Quote) run.Foreground = B(pal.Muted);
+                    if (active) run.Background = Faded(pal.Accent, marks[match].Value ? .45 : .2);
+                    runs.Add(run);
+                    pos += length;
+                    offset += length;
+                }
+            }
+            foreach (var part in leaf.Blocks) {
+                if (!part.HasText) continue;
+                IEnumerable<List<RichInline>> paragraphs = part.Kind == BlockKind.Table
+                    ? part.Rows.SelectMany(row => row) : new[] { part.Inlines };
+                foreach (var paragraph in paragraphs) {
+                    if (!first) Append("\n", InlineStyle.None, BlockKind.Paragraph);
+                    first = false;
+                    foreach (var span in paragraph) Append(span.Text, span.Style, part.Kind);
+                }
+            }
+            block.Text = null;
+            block.Inlines = runs;
         }
         public int MarkedBlocks { get { return bodies.Values.Concat(headings.Values).Count(b => b.Inlines != null && b.Inlines.Count > 1); } }
 

@@ -14,6 +14,7 @@ namespace WRead {
     public class LeafPage {
         public string Heading, Body;
         public bool StartsChapter;
+        public string Gap = "";
         // Formatted content (Markdown, Word, EPUB and so on), or null for plain text. Body is then its plain text (RichText.Plain).
         public List<RichBlock> Blocks;
         public LeafPage(string heading, string body, bool first = true) { Heading = heading; Body = body; StartsChapter = first; }
@@ -101,7 +102,7 @@ namespace WRead {
         }
         // A TXT file's text: UTF-8 (with or without BOM), UTF-16 with BOM, otherwise GBK.
         public static string ReadAllText(string path) {
-            if (new FileInfo(path).Length > 40L * 1024 * 1024) throw new InvalidDataException(Lang.L("TXT 文件超过 40 MB。", "The TXT file is larger than 40 MB."));
+            if (new FileInfo(path).Length > 128L * 1024 * 1024) throw new InvalidDataException(Lang.L("TXT 文件超过 128 MB。", "The TXT file is larger than 128 MB."));
             byte[] bytes = File.ReadAllBytes(path);
             try {
                 using (var reader = new StreamReader(new MemoryStream(bytes), new UTF8Encoding(false, true), true)) return reader.ReadToEnd();
@@ -125,7 +126,11 @@ namespace WRead {
                     if (line > offset + 540) end = line + 1;
                     if (char.IsHighSurrogate(text[end - 1])) --end;
                 }
-                Pages.Add(new LeafPage(heading, text.Substring(offset, end - offset).Trim(), first));
+                string raw = text.Substring(offset, end - offset);
+                var leaf = new LeafPage(heading, raw.Trim(), first);
+                if (!first) Pages.Last().Gap += raw.Substring(0, raw.Length - raw.TrimStart().Length);
+                leaf.Gap = raw.Substring(raw.TrimEnd().Length);
+                Pages.Add(leaf);
                 first = false; offset = end;
             }
         }
@@ -157,18 +162,19 @@ namespace WRead {
         // Case-insensitive matches in reading order: a page's chapter title (shown on its first page) before its text.
         // A PDF's pages have the text read from the file (PdfText.cs), and no titles.
         public List<SearchHit> Find(string query, int max) {
-            var hits = new List<SearchHit>();
-            if (string.IsNullOrEmpty(query)) return hits;
-            for (int n = 0; n < Pages.Count && hits.Count < max; n++) {
-                if (Pages[n].StartsChapter) Scan(hits, n, true, Pages[n].Heading, query, max);
-                Scan(hits, n, false, Pages[n].Body, query, max);
-            }
-            return hits;
+            return new SearchIndex(this, query).First(max);
         }
-        static void Scan(List<SearchHit> hits, int page, bool heading, string text, string query, int max) {
-            for (int i = text.IndexOf(query, StringComparison.OrdinalIgnoreCase); i >= 0 && hits.Count < max;
-                 i = text.IndexOf(query, i + query.Length, StringComparison.OrdinalIgnoreCase))
-                hits.Add(new SearchHit { Page = page, Start = i, InHeading = heading });
+        internal string SearchBody(int page, int extra) {
+            var leaf = Pages[page];
+            if (IsPdf || extra <= 0 || page + 1 >= Count || Pages[page + 1].StartsChapter) return leaf.Body;
+            var text = new StringBuilder(leaf.Body);
+            while (extra > 0 && page + 1 < Count && !Pages[page + 1].StartsChapter) {
+                string gap = Pages[page].Gap;
+                string next = Pages[++page].Body;
+                text.Append(gap).Append(next, 0, Math.Min(extra, next.Length));
+                extra -= gap.Length + next.Length;
+            }
+            return text.ToString();
         }
         // Most characters shown before and after a match when its sentence is longer.
         public const int SnippetBefore = 36, SnippetAfter = 80;
@@ -193,7 +199,7 @@ namespace WRead {
         }
         // The sentence holding a match, cut short with "…" where it runs past the limits.
         public SearchResult Snippet(SearchHit hit, int length) {
-            string text = hit.InHeading ? Pages[hit.Page].Heading : Pages[hit.Page].Body;
+            string text = hit.InHeading ? Pages[hit.Page].Heading : SearchBody(hit.Page, hit.Start + length - Pages[hit.Page].Body.Length);
             int s = Math.Min(hit.Start, text.Length), e = Math.Min(text.Length, s + length);
             int from = s;
             while (from > 0 && s - from < SnippetBefore && !Ends(text, from - 1)) from--;
@@ -223,9 +229,12 @@ namespace WRead {
         }
     }
     public class History {
+        public int Character = -1;
+        public List<BookmarkNote> Notes = new List<BookmarkNote>();
+        public ReadingStyle Style;
         public string Path; public string Title; public int Page; public double Offset; public List<int> Marks = new List<int>();
     }
-    public class Preferences {
+    public partial class Preferences {
         public string[] PaperColors = new string[3], TextColors = new string[3];
         public int Theme, Zoom, FontSize = 18, Layout;
         public bool Serif = true, Remember = true;
@@ -250,23 +259,14 @@ namespace WRead {
             if (directory != null) defaults.DirectoryPath = directory;
             if (directory == null) legacy = LegacyDirectory;
             string file = Path.Combine(defaults.DirectoryPath, "reader.xml");
-            if (legacy != null && !File.Exists(file)) file = Path.Combine(legacy, "reader.xml");
-            try {
-                using (var f = File.OpenRead(file)) {
-                    var loaded = (Preferences)new XmlSerializer(typeof(Preferences)).Deserialize(f);
-                    loaded.DirectoryPath = defaults.DirectoryPath;
-                    return loaded;
-                }
-            } catch { return defaults; }
-        }
-        public void Save() {
-            Directory.CreateDirectory(DirectoryPath);
-            string filePath = Path.Combine(DirectoryPath, "reader.xml");
-            var tmp = Path.Combine(DirectoryPath, Guid.NewGuid().ToString("N") + ".tmp");
-            try {
-                using (var f = File.Create(tmp)) new XmlSerializer(typeof(Preferences)).Serialize(f, this);
-                if (File.Exists(filePath)) File.Replace(tmp, filePath, null); else File.Move(tmp, filePath);
-            } finally { if (File.Exists(tmp)) File.Delete(tmp); }
+            if (legacy != null && !File.Exists(file) && !File.Exists(file + ".bak")) file = Path.Combine(legacy, "reader.xml");
+            Preferences loaded;
+            try { loaded = LoadFile(file) ?? LoadFile(file + ".bak") ?? defaults; }
+            catch (IOException) { loaded = defaults; }
+            catch (UnauthorizedAccessException) { loaded = defaults; }
+            loaded.DirectoryPath = defaults.DirectoryPath;
+            loaded.baseline = Snapshot(loaded);
+            return loaded;
         }
     }
 }

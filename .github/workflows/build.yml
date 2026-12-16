@@ -13,6 +13,20 @@ permissions:
   contents: write
 
 jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Windows reader
+        run: ./build.ps1
+      - name: Run Windows regression tests
+        run: ./tests/check.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WRead-Windows
+          path: WRead.exe
+
   macos:
     strategy:
       fail-fast: false
@@ -53,7 +67,7 @@ jobs:
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: macos
+    needs: [macos, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -63,7 +77,7 @@ jobs:
           merge-multiple: true
           path: assets
       - name: Add the Windows exe
-        run: cp WRead.exe assets/WRead-Windows.exe
+        run: mv assets/WRead.exe assets/WRead-Windows.exe
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

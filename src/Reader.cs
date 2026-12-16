@@ -31,6 +31,9 @@ namespace WRead {
         public int Page = -1; // -1 until first shown; then the position to return to
         public double Offset;
         public Border Header;
+        public int Character = -1;
+        public readonly Stack<ReadingPlace> Back = new Stack<ReadingPlace>();
+        public readonly Stack<ReadingPlace> Forward = new Stack<ReadingPlace>();
     }
     public partial class Reader {
         public readonly Window Window;
@@ -56,16 +59,6 @@ namespace WRead {
         public const double NavWheelLine = 16;
         WindowState restoreState;
         double hCentre=-1;
-        // Search: matches for searchedQuery in searchedBook, and the one shown (-1 until one is chosen).
-        // results lists the same matches for the list under the search box; resultsOpen is whether that list is wanted.
-        public const int MaxHits = 9999;
-        List<SearchHit> hits = new List<SearchHit>();
-        List<SearchResult> results = new List<SearchResult>();
-        bool resultsOpen;
-        int hitIndex = -1, searchVersion;
-        string searchedQuery;
-        Book searchedBook;
-        readonly DispatcherTimer searchTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         readonly List<DocTab> tabs = new List<DocTab>();
         DocTab tab;
         public int TabCount { get { return tabs.Count; } }
@@ -128,7 +121,7 @@ namespace WRead {
             RichView.Formula=MathElement.Create; Media.Formula=MathElement.Picture;
             // The title bar exists once the window has a handle.
             Window.SourceInitialized+=delegate { StyleTitleBar(); };
-            ApplyLanguage(); ApplyPalette(); Wire(); OpenTab(Book.Sample(),true);
+            ApplyLanguage(); ApplyPalette(); Wire(); WireReading(); OpenTab(Book.Sample(),true);
         }
         public T UI<T>(string name) where T : class { return (T)Window.FindName(name); }
         static string L(string zh,string en) { return Lang.L(zh,en); }
@@ -192,8 +185,9 @@ namespace WRead {
         const int DarkMode=20, DarkModeOld=19, BorderColor=34, CaptionColor=35, CaptionText=36;
         static int ColorRef(string hex) { var c=(Color)ColorConverter.ConvertFromString(hex); return c.B<<16|c.G<<8|c.R; }
         public int[] TitleBarColors { get; private set; }
-        void StyleTitleBar() {
-            var hwnd=new System.Windows.Interop.WindowInteropHelper(Window).Handle;
+        void StyleTitleBar() { StyleTitleBar(Window); }
+        void StyleTitleBar(Window target) {
+            var hwnd=new System.Windows.Interop.WindowInteropHelper(target).Handle;
             if(hwnd==IntPtr.Zero) return;
             int dark=colors.Dark?1:0, caption=ColorRef(colors.Surface), text=ColorRef(colors.Ink), border=ColorRef(colors.Line);
             // Older builds of Windows 10 know only the earlier number; unknown attributes are refused harmlessly.
@@ -203,7 +197,7 @@ namespace WRead {
             DwmSetWindowAttribute(hwnd,CaptionText,ref text,4);
             DwmSetWindowAttribute(hwnd,BorderColor,ref border,4);
             // The colours asked for, and whether Windows took the dark mode (0) and the caption colour (0).
-            TitleBarColors=new[]{caption,text,dark,mode,colour};
+            if(target==Window) TitleBarColors=new[]{caption,text,dark,mode,colour};
         }
         void Click(string name, Action action) { UI<Button>(name).Click += delegate { action(); }; }
         void Wire() {
@@ -236,17 +230,17 @@ namespace WRead {
             var remember=UI<CheckBox>("Remember"); remember.IsChecked=pref.Remember;
             remember.Click += delegate {
                 pref.Remember=remember.IsChecked==true;
-                if (!pref.Remember) foreach (var h in pref.Recent) {h.Page=0; h.Offset=0;}
+                if (!pref.Remember) foreach (var h in pref.Recent) {h.Page=0; h.Offset=0; h.Character=-1;}
                 else {record.Page=page;record.Offset=pageOffset;}
                 SaveSoon();
             };
             var searchBox=UI<TextBox>("SearchBox");
             // Matches are listed once typing pauses. The page stays where it is until a result is chosen.
             searchBox.TextChanged += delegate { ShowResults(true); searchTimer.Stop(); searchTimer.Start(); };
-            searchTimer.Tick += delegate { RunSearch(false); };
+            searchTimer.Tick += delegate { RunSearch(); };
             searchBox.PreviewKeyDown += (s,e) => {
                 if(e.Key==Key.Enter) {
-                    if(searchTimer.IsEnabled || searchedQuery!=searchBox.Text || searchedBook!=book) RunSearch(false);
+                    if(searchTimer.IsEnabled || searchedQuery!=searchBox.Text || searchedBook!=book) RunSearch();
                     ShowResults(true); e.Handled=true;
                 }
                 else if(e.Key==Key.Down && results.Count>0) { FocusResults(); e.Handled=true; }
@@ -266,12 +260,12 @@ namespace WRead {
             };
             UI<ListBox>("Navigation").SelectionChanged += delegate {
                 var selected=UI<ListBox>("Navigation").SelectedItem as NavItem;
-                if (!updating && selected!=null) Go(selected.Page);
+                if (!updating && selected!=null) JumpTo(selected.Page);
             };
             WheelByDistance(UI<ListBox>("Navigation")); WheelByDistance(resultList);
             UI<TextBox>("PageEntry").KeyDown += (s,e) => {
                 if (e.Key == Key.Enter) {
-                    int val; if (int.TryParse(UI<TextBox>("PageEntry").Text,out val)) Go(Clamp(val,1,book.Count)-1);
+                    int val; if (int.TryParse(UI<TextBox>("PageEntry").Text,out val)) JumpTo(Clamp(val,1,book.Count)-1);
                     UI<TextBox>("PageEntry").Text=(page+1).ToString(); Keyboard.ClearFocus(); e.Handled=true;
                 }
             };
@@ -295,6 +289,10 @@ namespace WRead {
                     if(viewport.ScrollableWidth>0) viewport.ScrollToHorizontalOffset(Math.Max(0,Math.Min(viewport.ScrollableWidth,c*viewport.ExtentWidth-viewport.ViewportWidth/2)));
                 }
                 if(strip!=null && e.VerticalChange!=0) strip.Scrolled();
+                if(strip==null && pref.Layout!=0 && e.VerticalChange!=0 && book!=null && renderedBook==book && viewport.ExtentHeight>0) {
+                    pageOffset=viewport.VerticalOffset/Math.Max(1,viewport.ExtentHeight);
+                    if(pref.Remember) { record.Offset=pageOffset; SaveSoon(); }
+                }
             };
             viewport.PreviewMouseWheel += (s,e) => {
                 if(Keyboard.Modifiers==ModifierKeys.Control) {
@@ -343,7 +341,8 @@ namespace WRead {
                 if(Timer.Running && ++unsavedSeconds>=30) { unsavedSeconds=0; SaveSoon(); }
             };
             clockTimer.Start();
-            Window.Closed += delegate { Timer.Update(false); clockTimer.Stop(); restTimer.Stop(); wheelTimer.Stop();saveTimer.Stop(); resizeTimer.Stop(); ++renderVersion; Save(); };
+            Window.Closing += delegate { StorePlace(); };
+            Window.Closed += delegate { autoRead.Stop(); Timer.Update(false); clockTimer.Stop(); restTimer.Stop(); wheelTimer.Stop();saveTimer.Stop(); resizeTimer.Stop(); ++renderVersion; Save(); };
         }
         void Keys(object sender, KeyEventArgs e) {
             wheelTimer.Stop();
@@ -358,6 +357,14 @@ namespace WRead {
             }
             // Copying a selection made across pages, or on a PDF page, which has no text box to take Ctrl+C.
             bool editing=input!=null && !input.IsReadOnly;
+            var pressed=e.Key==Key.System?e.SystemKey:e.Key;
+            if(Keyboard.Modifiers==ModifierKeys.Alt && (pressed==Key.Left || pressed==Key.Right)) {
+                Travel(pressed==Key.Left); e.Handled=true; return;
+            }
+            if(e.Key==Key.F8) { ToggleScroll(); e.Handled=true; return; }
+            if(controlShift && e.Key==Key.D) { EditNote(); e.Handled=true; return; }
+            if(control && e.Key==Key.L) { Shelf(); e.Handled=true; return; }
+            if(e.Key==Key.Escape && autoRead.IsEnabled) { StopScrolling(); e.Handled=true; return; }
             if (control && e.Key==Key.C && Selection.Active && !editing) { CopySelection(); e.Handled=true; return; }
             if (control && e.Key==Key.A && Keyboard.FocusedElement is PdfTextLayer) { SelectPdfPage((PdfTextLayer)Keyboard.FocusedElement); e.Handled=true; return; }
             if ((control || controlShift) && e.Key==Key.Tab) NextTab(controlShift?-1:1);
@@ -432,6 +439,7 @@ namespace WRead {
         }
         void Panels() {
             double w=WindowWidth;
+            FitBars(w);
             if(w<1000 && settingsOpen && navOpen) navOpen=false;
             bool left=navOpen, right=settingsOpen;
             double navWidth=Math.Min(NavLimit(w),pref.NavWidth>0?pref.NavWidth:(w<860?180:219));
@@ -457,6 +465,9 @@ namespace WRead {
                 Window.WindowState=restoreState==WindowState.Minimized?WindowState.Normal:restoreState;
                 navOpen=restoreNav; settingsOpen=restoreSettings;
             }
+            Grid.SetRow(UI<Border>("PageBar"),fullScreen?0:1);
+            Grid.SetRow(UI<Border>("TopBar"),fullScreen?1:0);
+            UI<Border>("PageBar").Visibility=fullScreen?Visibility.Collapsed:Visibility.Visible;
             var chrome=fullScreen?Visibility.Collapsed:Visibility.Visible;
             UI<RowDefinition>("HeaderRow").Height=new GridLength(fullScreen?0:60);
             UI<RowDefinition>("StatusRow").Height=new GridLength(fullScreen?0:31);
@@ -466,12 +477,14 @@ namespace WRead {
             Panels(); QueueRender();
         }
         void FullScreenText() {
+            UI<TextBlock>("FullCaption").Text=fullScreen?L("退出全屏","Exit full screen"):L("全屏","Full screen");
+            UI<Button>("FullScreen").ToolTip=fullScreen?L("退出全屏 (Esc / F11)","Leave full screen (Esc / F11)"):L("全屏 (F11)","Full screen (F11)");
             UI<Button>("FullScreenBar").ToolTip=fullScreen?L("退出全屏 (Esc / F11)","Leave full screen (Esc / F11)"):L("全屏阅读 (F11)","Full screen (F11)");
             AutomationProperties.SetName(UI<Button>("FullScreenBar"),fullScreen?L("退出全屏","Leave full screen"):L("全屏阅读","Full screen"));
         }
         void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
         void Save() {
-            try { pref.Save(); } catch (Exception ex) { UI<TextBlock>("Status").Text=L("阅读记录保存失败 · ","Could not save reading progress · ")+ex.Message; }
+            try { StorePlace(); SavePreferences(); } catch (Exception ex) { UI<TextBlock>("Status").Text=L("阅读记录保存失败 · ","Could not save reading progress · ")+ex.Message; }
         }
         int Step { get { return pref.Layout==2?2:1; } }
         // The open dialog starts in the folder of the document being read, or the last one opened.
@@ -557,7 +570,8 @@ namespace WRead {
             if(show || tab==null) Activate(open); else StyleTabs();
         }
         void Activate(DocTab next) {
-            if(tab!=null && tabs.Contains(tab)) { tab.Page=page; tab.Offset=pageOffset; }
+            StorePlace();
+            if(record!=null && record.Style!=null) ApplyStyle(defaultStyle);
             tab=next;
             SetBook(next.Book);
             StyleTabs();
@@ -571,6 +585,7 @@ namespace WRead {
         public void CloseTab(int index) {
             if(index<0 || index>=tabs.Count) return;
             var closing=tabs[index];
+            if(closing==tab) StorePlace();
             if(tabs.Count==1) { if(closing.Book.IsSample) return; RemoveTab(closing); tab=null; OpenTab(Book.Sample(),true); return; }
             RemoveTab(closing);
             if(closing==tab) { tab=null; Activate(tabs[Math.Min(index,tabs.Count-1)]); } else StyleTabs();
@@ -619,21 +634,26 @@ namespace WRead {
             record.Title=book.Title; pref.Recent.Insert(0,record);
             if(tab!=null && tab.Book==book && tab.Page>=0) { page=Clamp(tab.Page,0,book.Count-1); pageOffset=tab.Offset; }
             else { page=pref.Remember?Clamp(record.Page,0,book.Count-1):0; pageOffset=pref.Remember?record.Offset:0; }
+            if(record.Style!=null) { defaultStyle=CurrentStyle(); ApplyStyle(record.Style); }
+            resumeCharacter=tab.Page>=0?tab.Character:pref.Remember?record.Character:-1;
+            renderedBook=null;
+            StopScrolling();
             marks=false;
             record.Marks.RemoveAll(n=>n<0 || n>=book.Count);
+            record.Notes.RemoveAll(note=>!record.Marks.Contains(note.Page));
             Window.Title=book.Title+" · WRead";
             UI<TextBlock>("SideTitle").Text=book.Title;
             UI<TextBlock>("BookMeta").Text=TypeLabel+"  ·  "+book.Count+L(" 页"," pages");
             ShowWordCount();
             var cover=UI<Border>("Cover");
             cover.Child=book.IsSample?(UIElement)new Botany(true):new TextBlock { Text=book.Type, Foreground=Brushes.White,FontFamily=new FontFamily("Georgia"),FontSize=12,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center };
-            if(pref.Layout!=0)UI<ScrollViewer>("Viewport").ScrollToTop();
-            hits=new List<SearchHit>(); hitIndex=-1; searchedBook=null; SetResults(new List<SearchResult>());
+            if(pref.Layout!=0 && pageOffset==0) UI<ScrollViewer>("Viewport").ScrollToTop();
+            hits=new SearchIndex(); hitIndex=-1; searchedBook=null; SetResults(new List<SearchResult>());
             Selection.Clear();
             UpdateTimer();
             Panels(); BuildNav(); UpdateView();
             // List the matches in the new book, but stay at the restored reading position.
-            if(SearchOpen) RunSearch(false);
+            if(SearchOpen) RunSearch();
         }
         // The sample book is not counted: only the user's own documents are.
         // Time in the converter is not reading time.
@@ -729,121 +749,9 @@ namespace WRead {
         }
         void UpdateTimer() { Timer.Update(ShouldCountTime); ShowReadingTime(); }
         void ShowReadingTime() {
-            var shown=pref.CountTime?Visibility.Visible:Visibility.Collapsed;
+            var shown=pref.CountTime && WindowWidth>=850?Visibility.Visible:Visibility.Collapsed;
             UI<TextBlock>("ReadingTime").Visibility=shown; UI<Border>("ReadingTimeRule").Visibility=shown;
             if(pref.CountTime) UI<TextBlock>("ReadingTime").Text=L("今日阅读  ","Today  ")+ReadingTimer.Format(Timer.Today);
-        }
-        public bool SearchOpen { get { return UI<Border>("SearchBar").Visibility==Visibility.Visible; } }
-        public void OpenSearch() {
-            UI<Border>("SearchBar").Visibility=Visibility.Visible;
-            var box=UI<TextBox>("SearchBox");
-            // Selected page text becomes the search term, as in Word and browsers.
-            string chosen=null;
-            var selected=Keyboard.FocusedElement as TextBox;
-            var rich=Keyboard.FocusedElement as RichPage;
-            if(Selection.Active) chosen=Selection.Text;
-            else if(selected!=null && selected.IsReadOnly) chosen=selected.SelectedText;
-            else if(rich!=null) chosen=rich.Selection.Text;
-            if(chosen!=null && chosen.Trim().Length>0 && chosen.Length<=100 && chosen.IndexOf('\n')<0) box.Text=chosen.Trim();
-            box.Focus(); box.SelectAll();
-            if(searchedQuery!=box.Text || searchedBook!=book) RunSearch(false);
-            ShowResults(true);
-        }
-        public void CloseSearch() {
-            searchTimer.Stop(); ++searchVersion;
-            hits=new List<SearchHit>(); hitIndex=-1; searchedQuery=null; searchedBook=null;
-            SetResults(new List<SearchResult>());
-            MarkPages();
-            UI<Border>("SearchBar").Visibility=Visibility.Collapsed;
-            Keyboard.ClearFocus();
-        }
-        // Finds the matches and lists them; jump also moves to the first one from the reading position (F3 before the list was ready).
-        async void RunSearch(bool jump) {
-            searchTimer.Stop();
-            string query=UI<TextBox>("SearchBox").Text;
-            var current=book;
-            int version=++searchVersion;
-            // The old list stays up while searching, so it does not flicker between keystrokes.
-            hits=new List<SearchHit>(); hitIndex=-1; searchedQuery=query; searchedBook=current;
-            MarkPages();
-            var rows=new List<SearchResult>();
-            if(query.Length>0) {
-                UI<TextBlock>("SearchCount").Text=L("搜索中…","Searching…");
-                // A PDF's text is read in the background after it opens; wait for all of it.
-                if(current.Pdf!=null && !current.PdfTextRead.IsCompleted) {
-                    UI<TextBlock>("SearchCount").Text=L("正在读取 PDF 文字…","Reading the PDF's text…");
-                    await current.PdfTextRead;
-                    if(version!=searchVersion) return;
-                }
-                var done=await Task.Run(()=>{ var found=current.Find(query,MaxHits); return Tuple.Create(found,current.Results(found,query.Length)); });
-                if(version!=searchVersion) return;
-                hits=done.Item1; rows=done.Item2;
-            }
-            SetResults(rows);
-            SearchStatus();
-            if(jump) FindNext(1); else MarkPages();
-        }
-        void SetResults(List<SearchResult> rows) {
-            results=rows;
-            var list=UI<ListBox>("SearchResults");
-            list.ItemsSource=rows;
-            var scroller=Child<ScrollViewer>(list);
-            if(scroller!=null) scroller.ScrollToTop();
-            ShowResults(resultsOpen);
-        }
-        // The list shows while it is wanted and has results; reopening it selects the match last shown.
-        void ShowResults(bool open) {
-            resultsOpen=open;
-            var list=UI<ListBox>("SearchResults");
-            bool show=open && SearchOpen && results.Count>0;
-            list.Visibility=show?Visibility.Visible:Visibility.Collapsed;
-            if(!show) return;
-            list.SelectedIndex=hitIndex<results.Count?hitIndex:-1;
-            if(list.SelectedItem!=null) list.ScrollIntoView(list.SelectedItem);
-        }
-        public bool ResultsShown { get { return UI<ListBox>("SearchResults").Visibility==Visibility.Visible; } }
-        public IList<SearchResult> Results { get { return results; } }
-        // Moves the cursor from the search box into the list, at the match last shown or the first one.
-        void FocusResults() {
-            ShowResults(true);
-            var list=UI<ListBox>("SearchResults");
-            int i=Math.Max(0,list.SelectedIndex);
-            list.SelectedIndex=i; list.ScrollIntoView(results[i]); list.UpdateLayout();
-            var item=list.ItemContainerGenerator.ContainerFromIndex(i) as ListBoxItem;
-            if(item!=null) item.Focus();
-        }
-        static ListBoxItem ResultItem(DependencyObject d) {
-            while(d!=null && !(d is ListBoxItem)) d=d is Visual?VisualTreeHelper.GetParent(d):LogicalTreeHelper.GetParent(d);
-            return d as ListBoxItem;
-        }
-        // Moves to the next or previous match. The first move starts from the current reading position.
-        public void FindNext(int direction) {
-            if(searchedQuery!=UI<TextBox>("SearchBox").Text || searchedBook!=book) { RunSearch(true); return; }
-            if(hits.Count==0) return;
-            int next;
-            if(hitIndex>=0) next=(hitIndex+direction+hits.Count)%hits.Count;
-            else if(direction>0) { next=hits.FindIndex(h=>h.Page>=page); if(next<0) next=0; }
-            else { next=hits.FindLastIndex(h=>h.Page<page); if(next<0) next=hits.Count-1; }
-            ShowResult(next);
-        }
-        // Goes to match number index (a result clicked in the list, or the next one) and puts the list away.
-        public void ShowResult(int index) {
-            if(index<0 || index>=hits.Count) return;
-            hitIndex=index;
-            if(UI<ListBox>("SearchResults").IsKeyboardFocusWithin) Keyboard.ClearFocus();
-            ShowResults(false); SearchStatus();
-            var hit=hits[hitIndex];
-            // Pages already on screen stay put; otherwise turn to the match's page.
-            if(PageElement(hit.Page)==null || (pref.Layout!=0 && (hit.Page<page || hit.Page>=page+Step))) Go(hit.Page);
-            Highlight(true);
-        }
-        void SearchStatus() {
-            string query=UI<TextBox>("SearchBox").Text;
-            // A scanned PDF has only pictures of its pages, so nothing to find.
-            bool noText=book.Pdf!=null && book.PdfTextRead.IsCompleted && !book.PdfHasText;
-            UI<TextBlock>("SearchCount").Text=query.Length==0?"":hits.Count==0 && noText?L("此 PDF 没有文字（可能是扫描件）","This PDF has no text (scanned?)"):hits.Count==0?L("无结果","No results")
-                :(hitIndex<0?"":(hitIndex+1)+" / ")+hits.Count+(hits.Count>=MaxHits?"+":"")+(hitIndex<0?L(" 个结果"," results"):"");
-            UI<Button>("SearchPrev").IsEnabled=UI<Button>("SearchNext").IsEnabled=hits.Count>0;
         }
         IEnumerable<FrameworkElement> LivePages() {
             return (strip!=null?strip.Children:UI<StackPanel>("Pages").Children).OfType<FrameworkElement>();
@@ -875,33 +783,6 @@ namespace WRead {
             var grid=paper==null?null:paper.Child as Grid;
             return grid==null?null:grid.Children.OfType<PdfTextLayer>().FirstOrDefault();
         }
-        // Search matches on a PDF page; the current one is darker.
-        void MarkPdf(PdfTextLayer layer,int n) {
-            var starts=new List<int>(); int current=-1;
-            if(searchedBook==book && searchedQuery!=null) {
-                int lo=0,hi=hits.Count;
-                while(lo<hi) { int mid=(lo+hi)/2; if(hits[mid].Page<n) lo=mid+1; else hi=mid; }
-                for(int i=lo;i<hits.Count && hits[i].Page==n;i++) { starts.Add(hits[i].Start); if(i==hitIndex) current=hits[i].Start; }
-            }
-            layer.Mark(starts,searchedQuery==null?0:searchedQuery.Length,current,Brush("Accent"));
-        }
-        // Marks every match in one of a page's text boxes; the current match is darker.
-        void Mark(TextBox box,int n) {
-            bool heading=(string)box.Tag=="heading";
-            var starts=new List<int>();
-            int current=-1;
-            if(searchedBook==book && searchedQuery!=null) {
-                // Matches are in reading order, so find the page's first one by binary search.
-                int lo=0,hi=hits.Count;
-                while(lo<hi) { int mid=(lo+hi)/2; if(hits[mid].Page<n) lo=mid+1; else hi=mid; }
-                for(int i=lo;i<hits.Count && hits[i].Page==n;i++) {
-                    if(hits[i].InHeading!=heading) continue;
-                    starts.Add(hits[i].Start);
-                    if(i==hitIndex) current=hits[i].Start;
-                }
-            }
-            MatchMarks.Set(box,starts,searchedQuery==null?0:searchedQuery.Length,current,Brush("Accent"));
-        }
         // The formatted body of a page on screen, if it has one.
         static RichPage RichBody(FrameworkElement page) {
             var paper=page as Border;
@@ -910,63 +791,12 @@ namespace WRead {
         }
         RichStyle RichLook() {
             return new RichStyle { Font=new FontFamily(BodyFont), Mono=new FontFamily("Consolas, Microsoft YaHei UI"), Size=pref.FontSize, LineHeight=pref.LineHeight,
-                Column=640-84, Pixels=DevicePixels, Ink=Brush("PageInk"), Muted=Brush("Muted"), Accent=Brush("Accent"), Well=Brush("Well"), Line=Brush("Line"), Night=pref.Theme==2 };
+                Column=pref.TextWidth-84, ParagraphGap=pref.ParagraphGap, Pixels=DevicePixels, Ink=Brush("PageInk"), Muted=Brush("Muted"), Accent=Brush("Accent"), Well=Brush("Well"), Line=Brush("Line"), Night=pref.Theme==2 };
         }
         double DevicePixels { get { var s=PresentationSource.FromVisual(Window); return s==null||s.CompositionTarget==null?1:s.CompositionTarget.TransformToDevice.M11; } }
-        // Marks the matches in a formatted page body; the current one is darker.
-        void MarkRich(RichPage rich,int n) {
-            var all=new List<Rect>(); var now=new List<Rect>();
-            if(searchedBook==book && searchedQuery!=null && rich.IsLoaded) {
-                int lo=0,hi=hits.Count;
-                while(lo<hi) { int mid=(lo+hi)/2; if(hits[mid].Page<n) lo=mid+1; else hi=mid; }
-                for(int i=lo;i<hits.Count && hits[i].Page==n;i++) {
-                    if(hits[i].InHeading) continue;
-                    (i==hitIndex?now:all).AddRange(RichView.Rects(rich,hits[i].Start,searchedQuery.Length));
-                }
-            }
-            RectMarks.Set(rich,all,now,Brush("Accent"));
-        }
-        void MarkPages() {
-            foreach(var p in LivePages()) if(p.Tag is int) {
-                foreach(var box in PageTexts(p)) Mark(box,(int)p.Tag);
-                var rich=RichBody(p); if(rich!=null) MarkRich(rich,(int)p.Tag);
-                var pdf=PdfBody(p); if(pdf!=null) MarkPdf(pdf,(int)p.Tag);
-            }
-        }
-        // A match on a PDF page whose text layer is still being made: shown once it is (FillPdf).
-        int pendingHit=-1;
-        // Updates the marks on screen and, when asked, scrolls the current match into view.
-        void Highlight(bool show) {
-            MarkPages();
-            pendingHit=-1;
-            if(!show || hitIndex<0 || searchedQuery==null) return;
-            var hit=hits[hitIndex];
-            var rich=hit.InHeading?null:RichBody(PageElement(hit.Page));
-            var pdf=book.Pdf==null?null:PdfBody(PageElement(hit.Page));
-            if(book.Pdf!=null && pdf==null) { pendingHit=hitIndex; return; }
-            FrameworkElement box=pdf!=null?pdf:rich!=null?(FrameworkElement)rich:PageText(hit.Page,hit.InHeading);
-            if(box==null) return;
-            wheelTimer.Stop();
-            var viewer=UI<ScrollViewer>("Viewport");
-            viewer.UpdateLayout();
-            if(!box.IsDescendantOf(viewer)) return;
-            Rect at;
-            if(pdf!=null) { var rects=pdf.Rects(hit.Start,hit.Start+searchedQuery.Length); if(rects.Count==0) return; at=rects[0]; }
-            else if(rich!=null) { var rects=RichView.Rects(rich,hit.Start,searchedQuery.Length); if(rects.Count==0) return; at=rects[0]; MarkRich(rich,hit.Page); }
-            else at=((TextBox)box).GetRectFromCharacterIndex(hit.Start);
-            if(at.IsEmpty) return;
-            // Position relative to the visible area. Keep the match in the upper middle, clear of the search bar.
-            at=box.TransformToAncestor(viewer).TransformBounds(at);
-            double h=viewer.ViewportHeight;
-            // Hidden under the search bar, which floats over the top of the reading area.
-            var bar=UI<Border>("SearchBar");
-            double clear=bar.IsVisible && bar.ActualHeight>0?bar.TranslatePoint(new Point(0,bar.ActualHeight),viewer).Y+8:0;
-            if(at.Top<Math.Max(clear,0) || at.Bottom>h*.85) viewer.ScrollToVerticalOffset(viewer.VerticalOffset+at.Top-h*.35);
-            if(at.Left<0 || at.Right>viewer.ViewportWidth) viewer.ScrollToHorizontalOffset(viewer.HorizontalOffset+at.Left-viewer.ViewportWidth/2);
-            viewer.UpdateLayout();
-        }
         void RecentMenu() {
             var m=new ContextMenu();
+            AddMenu(m,L("本地书架","Library")+"   Ctrl+L",Shelf,null);
             foreach(var h in pref.Recent.Where(x=>x.Path!="@field-notes").Take(15)) {
                 string path=h.Path; AddMenu(m,h.Title,()=>OpenFromUi(path),path);
             }
@@ -1013,48 +843,13 @@ namespace WRead {
         }
         void UpdateZoom() {
             int z=Clamp(ZoomPercent,MinZoom,MaxZoom);
+            UI<Button>("ZoomPercent").Visibility=pref.Zoom>0 || WindowWidth<850?Visibility.Collapsed:Visibility.Visible;
             UI<Button>("ZoomPercent").Content=ZoomPercent+"%";
             UI<Button>("ZoomMenu").Content=pref.Zoom==0?L("自动","Auto"):pref.Zoom==-1?L("适合页宽","Fit width"):pref.Zoom==-2?L("适合整页","Fit page"):pref.Zoom+"%";
             UI<Button>("ZoomIn").IsEnabled=ZoomPercent<MaxZoom; UI<Button>("ZoomOut").IsEnabled=ZoomPercent>MinZoom;
             var slider=UI<Slider>("ZoomSlider");
             if(slider.IsMouseCaptureWithin)return;
             syncingSlider=true; slider.Value=ZoomToSlider(z); syncingSlider=false;
-        }
-        public void Go(int dest) {
-            wheelTimer.Stop();
-            int max=book.Count-1;
-            // On an odd-numbered final spread the Next button stops at its last real page.
-            int target=Clamp(dest,0,max);
-            page=target; pageOffset=0;
-            if(pref.Remember) {record.Page=page;record.Offset=0;}
-            // SyncNav lays out the contents list, which can apply a pending scroll of the reading area
-            // and make the page strip report the old page. Jump to the target, not to whatever page now says.
-            SyncNav(); UpdateStatus(); SaveSoon();
-            if(strip!=null && pref.Layout==0) {strip.Jump(target,0);return;}
-            Render();
-            if(pref.Layout==0)return;
-            UI<ScrollViewer>("Viewport").ScrollToTop(); UI<ScrollViewer>("Viewport").ScrollToLeftEnd();
-        }
-        void ToggleMark() {
-            if(!record.Marks.Remove(page)) record.Marks.Add(page);
-            if(marks) BuildNav(); UpdateStatus(); SaveSoon();
-        }
-        void BuildNav() {
-            updating=true;
-            var items=new List<NavItem>();
-            if(marks) {
-                foreach(int n in record.Marks.OrderBy(x=>x)) items.Add(new NavItem {Page=n, Number=(n+1).ToString(),Label=book.Pdf!=null?PageName(n):book.Pages[n].Heading});
-            } else {
-                for(int n=0;n<book.Count;n++) {
-                    if(book.Pdf==null && !book.Pages[n].StartsChapter) continue;
-                    items.Add(new NavItem {Page=n, Number=(items.Count+1).ToString("00"), Label=book.Pdf!=null?PageName(n):book.Pages[n].Heading});
-                }
-            }
-            UI<ListBox>("Navigation").ItemsSource=items;
-            UI<TextBlock>("NoMarks").Visibility=marks && items.Count==0?Visibility.Visible:Visibility.Collapsed;
-            UI<Button>("ContentsTab").Background=!marks?Brush("Surface"):Brushes.Transparent;
-            UI<Button>("MarksTab").Background=marks?Brush("Surface"):Brushes.Transparent;
-            updating=false; SyncNav();
         }
         // Closes the open tooltips of things on the pages: the book title in a page's header, a link, a picture.
         // Each open tooltip or menu has a small window of its own; the main window is skipped.
@@ -1077,14 +872,6 @@ namespace WRead {
             }
             return null;
         }
-        void SyncNav() {
-            updating=true;
-            var list=UI<ListBox>("Navigation");
-            var items=(List<NavItem>)list.ItemsSource;
-            var item=marks?items.FirstOrDefault(x=>x.Page==page):items.LastOrDefault(x=>x.Page<=page);
-            list.SelectedItem=item; if(item!=null) list.ScrollIntoView(item);
-            updating=false;
-        }
         // The book's word count in the bottom bar. Counted in the background, once per book; a PDF's text is read first.
         // The first book is shown while the window is made, before the dispatcher runs, when an await would not
         // come back to this thread; so the result is handed to the window's dispatcher explicitly.
@@ -1101,8 +888,8 @@ namespace WRead {
                 Window.Dispatcher.BeginInvoke(new Action(()=>{
                     if(current!=book) return;
                     // A scanned PDF has no text to count.
-                    part.Visibility=n>0?Visibility.Visible:Visibility.Collapsed;
-                    UI<TextBlock>("WordCount").Text=WordsLabel(n);
+                    part.Visibility=n>0 && WindowWidth>=850?Visibility.Visible:Visibility.Collapsed;
+                    UI<TextBlock>("WordCount").Text=n>0?WordsLabel(n):"";
                 }));
             });
         }
@@ -1143,8 +930,8 @@ namespace WRead {
                 b.Content=stack; AutomationProperties.SetName(b,ThemeNames[i]);panel.Children.Add(b);
             }
             SetOptions("Layouts",new[]{L("连续","Scroll"),L("单页","Single"),L("双页","Spread")},pref.Layout,n=>{
-                pref.Layout=n; strip=null; pageOffset=0;
-                if(n!=0) UI<ScrollViewer>("Viewport").ScrollToTop();
+                pref.Layout=n;
+                if(n!=0) StopScrolling();
                 UpdateView();
             });
             string chosen=ChosenFamily;
@@ -1157,6 +944,7 @@ namespace WRead {
             more.SetResourceReference(Control.BorderBrushProperty,chosen!=null?"Accent":"Line");
             double[] heights={1.5,1.85,2.2};
             SetOptions("Spacing",new[]{L("紧凑","Tight"),L("标准","Normal"),L("宽松","Loose")},Array.IndexOf(heights,pref.LineHeight),n=>{pref.LineHeight=heights[n];UpdateView();});
+            ReadingOptions();
             UI<TextBlock>("SizeValue").Text=pref.FontSize.ToString();
             UI<Button>("FontDown").IsEnabled=pref.FontSize>13;UI<Button>("FontUp").IsEnabled=pref.FontSize<30;
             UI<StackPanel>("TextSettings").Visibility=book.Pdf==null?Visibility.Visible:Visibility.Collapsed;
@@ -1265,9 +1053,9 @@ namespace WRead {
                 content.Children.Add(caption);
             }
             TextBox body=null;
-            if(part.Blocks!=null) {
+            if(part.Blocks!=null || pref.ParagraphGap>0) {
                 // Formatted text (Markdown, Word, EPUB…): headings, lists, tables, pictures and formulas.
-                var rich=RichView.Build(part.Blocks,RichLook()); rich.Tag="rich";
+                var rich=RichView.Build(part.Blocks ?? Paragraphs(part.Body),RichLook()); rich.Tag="rich";
                 rich.RequestBringIntoView+=(s,e)=>{e.Handled=true;};
                 var menu=new ContextMenu {Style=(Style)Window.Resources["PageMenu"]};
                 var copy=new MenuItem {Header=L("复制","Copy"),InputGestureText="Ctrl+C",Command=ApplicationCommands.Copy,CommandTarget=rich};
@@ -1284,12 +1072,13 @@ namespace WRead {
             // A selection across pages is repainted the same way.
             if(searchedQuery!=null || Selection.Active) foreach(var box in content.Children.OfType<FrameworkElement>().Where(t=>t==title || t==body || t is RichPage).ToList()) {
                 var target=box;
+                var versionBook=book;
                 Window.Dispatcher.BeginInvoke(new Action(()=>{
-                    if(searchedQuery!=null && target is TextBox) Mark((TextBox)target,n);
+                    if(versionBook==book && searchedQuery!=null && target is TextBox) Mark((TextBox)target,n);
                     if(Selection.Active) Selection.Mark(target);
                 }),DispatcherPriority.Loaded);
             }
-            var paper=new Border { Width=640,MinHeight=560,Padding=new Thickness(42,29,42,37),Child=content,VerticalAlignment=VerticalAlignment.Top,
+            var paper=new Border { Width=pref.TextWidth,MinHeight=560,Padding=new Thickness(42,29,42,37),Child=content,VerticalAlignment=VerticalAlignment.Top,
                 Background=Brush("Paper"),BorderBrush=Brush("Line"),BorderThickness=new Thickness(1) };
             return paper;
         }
@@ -1298,6 +1087,9 @@ namespace WRead {
             var viewer=UI<ScrollViewer>("Viewport");
             double available=viewer.ActualWidth-52;
             if(available<100 || viewer.ActualHeight<80)return;
+            int anchor=renderedBook==book && PageElement(page)!=null?CharacterAtTop():resumeCharacter;
+            resumeCharacter=-1;
+            renderedBook=book;
             int version=++renderVersion;
             // Keep the horizontal centre of view across zoom changes; content that fitted stays centred.
             // Applied in ScrollChanged once the new page width is laid out.
@@ -1323,6 +1115,12 @@ namespace WRead {
                     host.Children.Add(p);
                 }
             }
+            if(pref.Layout!=0 && pageOffset>0) {
+                double fraction=pageOffset;
+                viewer.UpdateLayout();
+                viewer.ScrollToVerticalOffset(viewer.ExtentHeight*fraction);
+            }
+            RestoreCharacter(anchor);
             UpdateZoom();
         }
         // Selects all the text of a PDF page.

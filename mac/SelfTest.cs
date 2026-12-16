@@ -113,6 +113,21 @@ namespace WRead {
                 File.WriteAllText(gbk, "第一章 天色\n" + string.Concat(Enumerable.Repeat("银杏树旁的风。", 30)) + "\n第二章 雨后\n正文", Encoding.GetEncoding(936));
                 var gbkBook = await Book.Open(gbk);
                 Check(gbkBook.Pages.Count == 2 && gbkBook.Pages[0].Heading == "第一章 天色" && gbkBook.Pages[1].Heading == "第二章 雨后", "GBK text file opens with its chapters");
+                var conversion = await Conversion.Open(paths[0]);
+                var settings = new ConvertSettings();
+                conversion.Cut(settings.Rule, 0);
+                foreach (var format in new[] { BookFormat.Epub, BookFormat.Txt, BookFormat.Pdf }) {
+                    var output = Path.Combine(books, "roundtrip" + Conversion.Extension(format));
+                    var font = format == BookFormat.Pdf ? PdfFontChoice.Find(0) : null;
+                    if (format == BookFormat.Pdf && font == null) {
+                        Check(false, "PDF export needs an embeddable font");
+                        continue;
+                    }
+                    conversion.Save(output, format, settings, null, font);
+                    var reopened = await Book.Open(output);
+                    Check(reopened.Count > 0 && (reopened.IsPdf || reopened.Find("银杏", 1).Count > 0),
+                        "export and reopen " + format);
+                }
                 Check(ReadingTimer.Format(TimeSpan.FromMinutes(65)) == "1 小时 05 分", "reading time format");
             } catch (Exception ex) {
                 Check(false, "unexpected error: " + ex);

@@ -157,6 +157,15 @@ namespace WRead {
             var open = Flat(IconText(Icons.Open, "Open"), PickFiles, "OpenTip");
             relabel.Add(() => { open.Background = B(pal.Tint); open.Foreground = B(pal.Accent); });
             right.Children.Add(open);
+            Button convert = null;
+            convert = Flat(Label("Convert"), () => ExportMenu(convert), "ConvertTip");
+            right.Children.Add(convert);
+            SizeChanged += delegate {
+                name.IsVisible = Bounds.Width >= 850;
+                foreach (var button in right.Children.OfType<Button>())
+                    if (button.Content is StackPanel row && row.Children.Count == 2)
+                        row.Children[1].IsVisible = Bounds.Width >= 1050;
+            };
             right.Children.Add(Flat(IconText(Icons.Settings, "Settings"), () => { settingsOpen = !settingsOpen; Panels(); }, "SettingsTip"));
             right.Children.Add(Flat(IconText(Icons.Full, "Full"), ToggleFullScreen, "FullTip"));
             Grid.SetColumn(right, 2); g.Children.Add(right);
@@ -368,10 +377,46 @@ namespace WRead {
         public int CurrentTab { get { return tabs.IndexOf(tab); } }
         public IEnumerable<string> TabTitles { get { return tabs.Select(t => t.Book.Title); } }
 
+        void ExportMenu(Button button) {
+            if (book == null || book.IsSample) { PickFiles(); return; }
+            var source = book.Key;
+            var menu = new ContextMenu();
+            foreach (var format in new[] { BookFormat.Epub, BookFormat.Txt, BookFormat.Pdf }) {
+                var item = new MenuItem { Header = format.ToString().ToUpperInvariant() };
+                item.Click += async delegate { await ExportBook(source, format); };
+                menu.Items.Add(item);
+            }
+            menu.Open(button);
+        }
+        async Task ExportBook(string source, BookFormat format) {
+            try {
+                var settings = new ConvertSettings();
+                var conversion = await Conversion.Open(source);
+                var suggested = conversion.OutputPath(format, Path.GetDirectoryName(source));
+                var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
+                    Title = Text.L("格式转换", "Convert"), SuggestedFileName = Path.GetFileName(suggested),
+                    DefaultExtension = Conversion.Extension(format).TrimStart('.'), ShowOverwritePrompt = true
+                });
+                if (file == null) return;
+                string target = file.TryGetLocalPath();
+                if (target == null || Path.GetFullPath(target).Equals(source, StringComparison.OrdinalIgnoreCase)
+                    || !Path.GetExtension(target).Equals(Conversion.Extension(format), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException(Text.L("请另选对应格式的输出文件。", "Choose a different file with the selected extension."));
+                await Task.Run(() => {
+                    var font = format == BookFormat.Pdf ? PdfFontChoice.Find(0) : null;
+                    if (format == BookFormat.Pdf && font == null)
+                        throw new IOException(Text.L("找不到可嵌入的字体。", "No embeddable font found."));
+                    conversion.Cut(settings.Rule, 0);
+                    conversion.Save(target, format, settings, null, font);
+                });
+                status.Text = Text.L("已保存 ", "Saved ") + target;
+            } catch (Exception ex) { await Message(Text.L("转换失败", "Conversion failed"), ex.Message); }
+        }
+
         async void PickFiles() {
             var options = new FilePickerOpenOptions {
                 Title = Text.L("打开文档", "Open documents"), AllowMultiple = true,
-                FileTypeFilter = new[] { new FilePickerFileType(Text.L("阅读文档", "Documents")) { Patterns = new[] { "*.pdf", "*.epub", "*.txt" }, AppleUniformTypeIdentifiers = new[] { "com.adobe.pdf", "org.idpf.epub-container", "public.plain-text" } } }
+                FileTypeFilter = new[] { new FilePickerFileType(Text.L("阅读文档", "Documents")) { Patterns = Formats.Patterns(true).Split(';'), AppleUniformTypeIdentifiers = new[] { "public.data" } } }
             };
             // Start in the folder of the document being read, or the last one opened.
             string folder = new[] { book == null ? null : book.Key }.Concat(pref.Recent.Select(h => h.Path))

@@ -59,6 +59,7 @@ namespace WRead {
         }
         List<Dictionary<string, object>> pageList;
         public int PageCount { get { return pageList.Count; } }
+        public bool Incomplete { get; private set; }
 
         List<string> Pages() {
             Prepare();
@@ -68,7 +69,9 @@ namespace WRead {
                 try {
                     var resources = Get(page, "Resources") as Dictionary<string, object>;
                     Run(ContentOf(Get(page, "Contents")), resources, Matrix.Identity, text, 0, null, null);
-                } catch (InvalidDataException) { throw; } catch (Exception) { }
+                } catch (InvalidDataException) { throw; } catch (Exception) { Incomplete = true; }
+                if (Incomplete) throw new InvalidDataException(Lang.L("无法完整提取 PDF 第 " + (result.Count + 1) + " 页的文字。",
+                    "Incomplete text extraction on PDF page " + (result.Count + 1) + "."));
                 result.Add(text.ToString());
             }
             return result;
@@ -90,7 +93,7 @@ namespace WRead {
             try {
                 var resources = Get(page, "Resources") as Dictionary<string, object>;
                 Run(ContentOf(Get(page, "Contents")), resources, Matrix.Identity, null, 0, null, layout);
-            } catch (Exception) { }
+            } catch (Exception) { Incomplete = true; }
             return layout.Finish();
         }
         // A rectangle [x1 y1 x2 y2] with its corners in order, or null.
@@ -374,14 +377,14 @@ namespace WRead {
 
         byte[] ContentOf(object contents) {
             var s = contents as PdfStream;
-            if (s != null) { try { return Decode(s); } catch (Exception) { return new byte[0]; } }
+            if (s != null) { try { return Decode(s); } catch (Exception) { Incomplete = true; return new byte[0]; } }
             var list = contents as List<object>;
             if (list == null) return new byte[0];
             var all = new MemoryStream();
             foreach (object part in list) {
                 var p = Resolve(part) as PdfStream;
                 if (p == null) continue;
-                try { byte[] b = Decode(p); all.Write(b, 0, b.Length); all.WriteByte(10); } catch (Exception) { }
+                try { byte[] b = Decode(p); all.Write(b, 0, b.Length); all.WriteByte(10); } catch (Exception) { Incomplete = true; }
             }
             return all.ToArray();
         }

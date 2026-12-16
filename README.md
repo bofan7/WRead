@@ -77,9 +77,11 @@
 - **护眼提醒**：每连续阅读 30 分钟，提醒你看向远处 20 秒，带倒计时，可关闭。
 - **中文 / English**：右上角的 `EN` / `中` 按钮切换界面语言，默认中文。
 - **记住进度**：每本书记住读到的位置。
-- **轻量**：Windows 版是一个约 630 KB 的 exe，不需要安装，不带任何第三方库。图片看到时才读取，闲置时不占用 CPU。
+- **轻量**：Windows 版是一个约 680 KB 的 exe，不需要安装，不带任何第三方库。图片看到时才读取，闲置时不占用 CPU。
 
-macOS 版目前把 Word、Markdown、LaTeX 等排版格式显示为纯文字，格式转换也暂时只有 Windows 版有。
+Windows 版可在阅读设置中调整正文宽度和段落间距，勾选「本书独立排版」单独保存字体、字号、行距、段距、宽度、布局和缩放。F11 进入沉浸阅读，将鼠标移到屏幕上沿或下沿可唤出工具栏。
+
+macOS 版支持标题、粗体、斜体、引用和代码等基础样式。打开文档后点击「格式转换」，选择 EPUB、TXT 或 PDF 并指定保存位置。完整图文排版、公式渲染和章节编辑目前由 Windows 版提供。
 
 ### 怎么用
 
@@ -95,6 +97,10 @@ macOS 版目前把 Word、Markdown、LaTeX 等排版格式显示为纯文字，�
 | 操作 | Windows | macOS |
 |---|---|---|
 | 打开文件 | Ctrl+O | ⌘O |
+| 返回 / 前进（目录、页码、搜索跳转） | Alt+← / Alt+→ | — |
+| 书签备注和摘录 | Ctrl+Shift+D 或右键星标 | — |
+| 本地书架 | Ctrl+L | — |
+| 自动滚动（连续布局） | F8 | — |
 | 切换标签 | Ctrl+Tab / Ctrl+Shift+Tab | ⌃Tab / ⌃⇧Tab |
 | 关闭标签 | Ctrl+W、鼠标中键 | ⌘W、鼠标中键 |
 | 搜索 | Ctrl+F，F3 / Shift+F3 | ⌘F，⌘G / ⌘⇧G |
@@ -174,9 +180,11 @@ After that it opens like any other app.
 - **Eye-rest reminder**: after 30 minutes of reading, a reminder to look into the distance for 20 seconds, with a countdown. It can be turned off.
 - **中文 / English**: the `EN` / `中` button at the top right switches the interface language. Chinese is the default.
 - **Reading position**: each book remembers where you were.
-- **Light**: the Windows app is a single exe of about 630 KB, with nothing to install and no third-party libraries. Pictures are read only when they are shown, and the app uses no CPU while idle.
+- **Light**: the Windows app is a single exe of about 680 KB, with nothing to install and no third-party libraries. Pictures are read only when they are shown, and the app uses no CPU while idle.
 
-On macOS, formatted documents (Word, Markdown, LaTeX and so on) are shown as plain text for now, and the format converter is Windows-only for now.
+On Windows, adjust text width and paragraph spacing in Reading settings. Enable “Layout for this book” to save typography, layout and zoom separately. In full screen, move the pointer to the top or bottom edge to reveal the controls.
+
+On macOS, headings, bold, italic, quotes and code have basic formatting. Open a document and choose Convert to save an EPUB, TXT or PDF. Full image layout, formula rendering and chapter editing are available on Windows.
 
 ### How to use
 
@@ -192,6 +200,10 @@ On macOS, formatted documents (Word, Markdown, LaTeX and so on) are shown as pla
 | Action | Windows | macOS |
 |---|---|---|
 | Open files | Ctrl+O | ⌘O |
+| Back / forward after a jump | Alt+← / Alt+→ | — |
+| Bookmark note and excerpt | Ctrl+Shift+D or right-click the star | — |
+| Local library | Ctrl+L | — |
+| Auto-scroll in continuous layout | F8 | — |
 | Switch tabs | Ctrl+Tab / Ctrl+Shift+Tab | ⌃Tab / ⌃⇧Tab |
 | Close tab | Ctrl+W, middle click | ⌘W, middle click |
 | Search | Ctrl+F, F3 / Shift+F3 | ⌘F, ⌘G / ⌘⇧G |

@@ -14,7 +14,7 @@ namespace WRead {
     // How formatted pages look: the reader's font and spacing, and the theme's colours.
     public sealed class RichStyle {
         public FontFamily Font, Mono;
-        public double Size, LineHeight, Column;
+        public double Size, LineHeight, Column, ParagraphGap;
         // Device pixels per layout unit (1 on a 100% display, 2 on a 200% one), so pictures are decoded no larger than shown.
         public double Pixels = 1;
         public Brush Ink, Muted, Accent, Well, Line;
@@ -170,7 +170,7 @@ namespace WRead {
                     case BlockKind.Paragraph: {
                         string text = b.Text;
                         bool indented = text.StartsWith("\u3000") || text.StartsWith("\u00A0");
-                        var p = new Paragraph { Margin = new Thickness(0, 0, 0, cjk ? s * .4 : s * .8) };
+                        var p = new Paragraph { Margin = new Thickness(0, 0, 0, st.ParagraphGap > 0 ? st.ParagraphGap : cjk ? s * .4 : s * .8) };
                         if (b.Centered) { p.TextAlignment = TextAlignment.Center; }
                         else if (cjk && !indented && !b.Continued) p.TextIndent = s * 2;
                         Plain(Text(b.Inlines, p));

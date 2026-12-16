@@ -26,6 +26,7 @@ namespace WRead {
         // file is read a second time in the background: pages that are asked for first, then the rest in order.
         TaskCompletionSource<PdfPageLayout>[] layouts;
         Task pdfText;
+        public bool PdfTextFailed { get; private set; }
         readonly List<int> wanted = new List<int>();
         public Task<PdfPageLayout> PdfLayout(int n) {
             lock (wanted) if (!layouts[n].Task.IsCompleted) wanted.Add(n);
@@ -37,7 +38,8 @@ namespace WRead {
         public bool PdfHasText { get { return Pages.Exists(p => p.Body.Length > 0); } }
         void ReadLayouts(string path) {
             PdfTextReader reader = null;
-            try { reader = PdfTextReader.Open(path); } catch (Exception) { }
+            try { reader = PdfTextReader.Open(path); } catch (Exception) { PdfTextFailed = true; }
+            if (reader == null || reader.PageCount != layouts.Length) PdfTextFailed = true;
             int next = 0;
             for (int left = layouts.Length; left > 0; left--) {
                 int n = -1;
@@ -49,7 +51,8 @@ namespace WRead {
                 }
                 if (n < 0) { while (layouts[next].Task.IsCompleted) next++; n = next; }
                 var layout = PdfPageLayout.Empty;
-                if (reader != null && n < reader.PageCount) { try { layout = reader.Layout(n); } catch (Exception) { } }
+                if (reader != null && n < reader.PageCount) { try { layout = reader.Layout(n); } catch (Exception) { PdfTextFailed = true; } }
+                if (reader != null && reader.Incomplete) PdfTextFailed = true;
                 Pages[n].Body = layout.Text;
                 layouts[n].TrySetResult(layout);
             }

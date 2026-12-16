@@ -46,11 +46,18 @@ namespace WRead {
 
         protected override void OnRender(DrawingContext dc) {
             if (Starts == null) return;
-            foreach (int start in Starts)
-                foreach (var r in TextRuns.Of(box, start, start + Length)) {
-                    bool now = start == Current;
-                    dc.DrawRoundedRectangle(now ? current : others, now ? outline : null, r, 2, 2);
+            // Adjacent hits share a fill. Lay them out once per line, keeping the
+            // selected hit separate so it still gets its own outline.
+            for (int i = 0; i < Starts.Count; ) {
+                int start = Starts[i++], end = start + Length;
+                bool now = start == Current;
+                while (!now && i < Starts.Count && Starts[i] == end && end != Current) {
+                    end += Length;
+                    i++;
                 }
+                foreach (var r in TextRuns.Of(box, start, end))
+                    dc.DrawRoundedRectangle(now ? current : others, now ? outline : null, r, 2, 2);
+            }
         }
     }
 

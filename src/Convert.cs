@@ -109,13 +109,13 @@ namespace WRead {
         // Writes the book. The cover is a PNG image for EPUB, or null for none.
         // The cover may be a PNG or JPEG image.
         public void Save(string path, BookFormat format, ConvertSettings settings, byte[] cover, PdfFontChoice font) {
-            string temp = path + ".part";
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".part";
             try {
                 if (format == BookFormat.Txt) WriteTxt(temp, settings);
                 else if (format == BookFormat.Epub) WriteEpub(temp, settings, cover);
                 else PdfBook.Write(temp, Title, Author, ChapterList, settings.Indent, settings.RemoveBlankLines, font);
-                if (File.Exists(path)) File.Delete(path);
-                File.Move(temp, path);
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
             } finally { if (File.Exists(temp)) File.Delete(temp); }
         }
 
