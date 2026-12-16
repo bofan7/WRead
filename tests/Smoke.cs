@@ -316,7 +316,10 @@ class Smoke {
         Check(!prefs.Serif && bodyBox().FontFamily.Source==Reader.SansFonts,"sans option switches the body font");
         Fire((Button)r.UI<UniformGrid>("Fonts").Children[2]);Layout(root,1320,775);
         Check(r.UI<UniformGrid>("Fonts").Children.Count==3 && prefs.Kai && bodyBox().FontFamily.Source==Reader.KaiFonts,"KaiTi option switches the body font");
-        Check(System.Windows.Media.Fonts.SystemFontFamilies.Any(f=>f.Source=="KaiTi"||f.Source=="STKaiti"),"a KaiTi font is installed");
+        // GitHub's Windows Server image has no Chinese supplemental fonts; only desktop machines must have KaiTi.
+        bool kaiInstalled=System.Windows.Media.Fonts.SystemFontFamilies.Any(f=>f.Source=="KaiTi"||f.Source=="STKaiti");
+        if(!kaiInstalled && Environment.GetEnvironmentVariable("GITHUB_ACTIONS")=="true")Console.WriteLine("SKIP a KaiTi font is installed (CI runner)");
+        else Check(kaiInstalled,"a KaiTi font is installed");
         // Interface language: Chinese by default, English with the text-only button
         var langButton=r.UI<Button>("LangToggle");
         Check(!r.English && (string)langButton.Content=="EN" && langButton.Content is string && r.UI<TextBlock>("SizeValue")!=null
