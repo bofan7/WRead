@@ -38,7 +38,7 @@
 
 | 系统 | 下载 | 说明 |
 |---|---|---|
-| Windows 10 / 11 | [WRead.exe](https://github.com/bofan7/WRead/raw/main/WRead.exe) | 下载后双击即可，无需安装。也在仓库根目录里，clone 或下载 ZIP 后直接运行 `WRead.exe`。 |
+| Windows 10 / 11 | [WRead-Windows.exe](https://github.com/bofan7/WRead/releases/latest/download/WRead-Windows.exe) | 单个 exe，约 140 MB，自带运行库和三款正文字体，下载后双击即可，无需安装。仓库根目录的 `WRead.exe`（约 680 KB）是旧版，不再更新。 |
 | macOS（Apple 芯片 M1–M4） | [WRead-macOS-arm64.dmg](https://github.com/bofan7/WRead/releases/latest/download/WRead-macOS-arm64.dmg) | macOS 12 或更新版本 |
 | macOS（Intel 芯片） | [WRead-macOS-x64.dmg](https://github.com/bofan7/WRead/releases/latest/download/WRead-macOS-x64.dmg) | macOS 12 或更新版本 |
 
@@ -115,9 +115,13 @@ WRead 不联网，不收集任何数据。文档里的网络图片不会下载�
 
 ### 从源码构建
 
-- **Windows**：只需要 Windows 10/11 自带的 .NET Framework 4.x，不需要 Visual Studio 或 .NET SDK。
+- **Windows**：需要 .NET 8 SDK。Windows 版和 macOS 版是同一个程序，代码在 `mac/`。`fonts/` 里的字体会打进 exe。
   ```powershell
-  .\build.ps1                          # 生成 WRead.exe
+  .\mac\publish-windows.ps1            # 生成 publish\win-x64\WRead.exe
+  ```
+- **旧版 Windows（WPF）**：只需要 Windows 自带的 .NET Framework 4.x，`src/` 的共用代码也靠它的测试检查。
+  ```powershell
+  .\build.ps1                          # 生成旧版 WRead.exe
   .\tests\check.ps1                    # 运行自动化测试
   powershell -STA -File tests\screenshots.ps1   # 重新生成 README 截图
   ```
@@ -127,7 +131,7 @@ WRead 不联网，不收集任何数据。文档里的网络图片不会下载�
   bash mac/package.sh osx-arm64 publish          # 生成 dist/WRead.app 和 dmg
   dist/WRead.app/Contents/MacOS/WRead --self-test selftest   # 自检并保存截图
   ```
-- 每次推送，GitHub Actions 都会在 Apple 芯片和 Intel 两种 Mac 上构建并自检；推送 `v*` 标签时自动发布 Release。
+- 每次推送，GitHub Actions 都会构建 Windows exe，并在 Apple 芯片和 Intel 两种 Mac 上构建并自检；推送 `v*` 标签时自动发布 Release，包含 Windows exe 和两个 dmg。
 
 ### 许可证
 
@@ -141,7 +145,7 @@ WRead 不联网，不收集任何数据。文档里的网络图片不会下载�
 
 | System | Download | Notes |
 |---|---|---|
-| Windows 10 / 11 | [WRead.exe](https://github.com/bofan7/WRead/raw/main/WRead.exe) | Download and double-click; nothing to install. It is also in the repository root, so after a clone or ZIP download just run `WRead.exe`. |
+| Windows 10 / 11 | [WRead-Windows.exe](https://github.com/bofan7/WRead/releases/latest/download/WRead-Windows.exe) | One exe of about 140 MB, with the runtime and the three body fonts inside; download and double-click, nothing to install. The `WRead.exe` (about 680 KB) in the repository root is the old version and is no longer updated. |
 | macOS (Apple silicon, M1–M4) | [WRead-macOS-arm64.dmg](https://github.com/bofan7/WRead/releases/latest/download/WRead-macOS-arm64.dmg) | macOS 12 or later |
 | macOS (Intel) | [WRead-macOS-x64.dmg](https://github.com/bofan7/WRead/releases/latest/download/WRead-macOS-x64.dmg) | macOS 12 or later |
 
@@ -218,9 +222,13 @@ WRead never goes online and collects nothing. Pictures on the web are not downlo
 
 ### Building from source
 
-- **Windows**: only the .NET Framework 4.x that comes with Windows 10/11; no Visual Studio or .NET SDK.
+- **Windows**: the .NET 8 SDK. The Windows and macOS apps are the same program, in `mac/`; the fonts in `fonts/` are built into the exe.
   ```powershell
-  .\build.ps1                          # builds WRead.exe
+  .\mac\publish-windows.ps1            # builds publish\win-x64\WRead.exe
+  ```
+- **Old Windows app (WPF)**: only the .NET Framework 4.x that comes with Windows; its tests also check the shared code in `src/`.
+  ```powershell
+  .\build.ps1                          # builds the old WRead.exe
   .\tests\check.ps1                    # runs the automated tests
   powershell -STA -File tests\screenshots.ps1   # redraws the README screenshots
   ```
@@ -230,7 +238,7 @@ WRead never goes online and collects nothing. Pictures on the web are not downlo
   bash mac/package.sh osx-arm64 publish          # builds dist/WRead.app and the dmg
   dist/WRead.app/Contents/MacOS/WRead --self-test selftest   # checks the app and saves screenshots
   ```
-- On every push, GitHub Actions builds and self-tests the app on both Apple silicon and Intel Macs; pushing a `v*` tag publishes a release.
+- On every push, GitHub Actions builds the Windows exe and builds and self-tests the app on both Apple silicon and Intel Macs; pushing a `v*` tag publishes a release with the Windows exe and both disk images.
 
 ### License
 

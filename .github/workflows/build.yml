@@ -1,5 +1,7 @@
-# Builds WRead for macOS (Apple silicon and Intel) on real Macs, runs the app's self-test there,
-# and publishes a release with the macOS disk images and the Windows exe when a v* tag is pushed.
+# Builds WRead: the Windows exe (one self-contained file, body fonts inside) and the macOS apps
+# (Apple silicon and Intel), with the self-test on real Macs. The old WPF app is still built and
+# tested, as its tests check the shared code in src/. A v* tag publishes a release with the
+# Windows exe and the macOS disk images.
 name: build
 
 on:
@@ -15,17 +17,22 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - name: Build Windows reader
+      - name: Build the old WPF reader
         run: ./build.ps1
-      - name: Run Windows regression tests
+      - name: Run the WPF regression tests
         run: ./tests/check.ps1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish the Windows exe
+        run: ./mac/publish-windows.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: WRead-Windows
-          path: WRead.exe
+          path: publish/win-x64/WRead.exe
 
   macos:
     strategy:
