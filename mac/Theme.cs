@@ -74,11 +74,15 @@ namespace WRead {
             if (installed == null) installed = new HashSet<string>(FontManager.Current.SystemFonts.Select(f => f.Name));
             return installed.Contains(family);
         }
-        static string Chosen(int i, string earlier) { return !Mac && Installed(downloaded[i].Font) ? downloaded[i].List : earlier; }
+        // On macOS the bundled font is followed by the system list (Songti SC, PingFang SC...), which has no SimSun.
+        static string Chosen(int i, string earlier) {
+            if (!Installed(downloaded[i].Font)) return earlier;
+            return Mac ? downloaded[i].Font + ", " + earlier : downloaded[i].List;
+        }
         // The names on the three font buttons: the downloaded font's own name when it is installed.
         public static string[] Labels() {
             string[][] earlier = { new[] { "宋体", "Serif" }, new[] { "黑体", "Sans" }, new[] { "楷体", "Kai" } };
-            return Enumerable.Range(0, 3).Select(i => !Mac && Installed(downloaded[i].Font) ? Text.L(downloaded[i].Zh, downloaded[i].En) : Text.L(earlier[i][0], earlier[i][1])).ToArray();
+            return Enumerable.Range(0, 3).Select(i => Installed(downloaded[i].Font) ? Text.L(downloaded[i].Zh, downloaded[i].En) : Text.L(earlier[i][0], earlier[i][1])).ToArray();
         }
         // An imported font (Preferences.BodyFamily) overrides the three buttons while it is there; the serif list
         // behind it draws the characters it lacks.

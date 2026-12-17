@@ -8,8 +8,7 @@ publish/
 dist/
 selftest/
 bench-out/
-# Downloaded fonts (tens of MB each): fonts/ is copied next to the app by the build, not committed
-fonts/
+# fonts/ is committed: the body fonts are built into the exe and the macOS app (licences in licenses/).
 /*.zip
 /*.ttf
 /*.otf
