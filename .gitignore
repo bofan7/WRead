@@ -7,6 +7,12 @@ mac/obj/
 publish/
 dist/
 selftest/
+bench-out/
+# Downloaded fonts (tens of MB each): fonts/ is copied next to the app by the build, not committed
+fonts/
+/*.zip
+/*.ttf
+/*.otf
 .venv/
 *.lnk
 # Local test comics: large and copyrighted, never committed

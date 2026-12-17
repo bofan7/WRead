@@ -51,14 +51,43 @@ namespace WRead {
         // On macOS the Chinese family comes first: its Latin letters are fine, and Avalonia does not
         // reliably fall back from a Latin family to the next one for Chinese characters.
         public static string Serif { get { return Mac ? List(Pick("serif", "Songti SC", "STSong", "Hiragino Mincho ProN"), "Times New Roman") : "Georgia, Noto Serif SC, SimSun"; } }
-        public static string Sans { get { return Mac ? List(Pick("sans", "PingFang SC", "Hiragino Sans GB", "Heiti SC"), "Helvetica Neue") : "Segoe UI, Microsoft YaHei UI"; } }
+        // On Windows the lists are the Windows app's (Reader.SerifFonts, SansFonts, KaiFonts); FontRuns picks the family per character.
+        public static string Sans { get { return Mac ? List(Pick("sans", "PingFang SC", "Hiragino Sans GB", "Heiti SC"), "Helvetica Neue") : "Segoe UI Variable Text, Segoe UI, Microsoft YaHei UI"; } }
         // LXGW WenKai, free and heavier on screen than Kaiti SC, when installed. Its screen-reading builds are left
         // out here: their author warns they can look smudged on macOS.
         static readonly string[] KaiNames = { "LXGW WenKai GB", "LXGW WenKai", "Kaiti SC", "STKaiti", "Kaiti TC", "BiauKai" };
-        public static string Kai { get { return Mac ? (Pick("kai", KaiNames) ?? Serif) : "Georgia, KaiTi, STKaiti"; } }
+        public static string Kai { get { return Mac ? (Pick("kai", KaiNames) ?? Serif) : "Georgia, LXGW WenKai GB Screen, LXGW WenKai Screen, LXGW WenKai GB, LXGW WenKai, KaiTi, STKaiti, SimSun"; } }
         public static bool HasKai { get { return !Mac || Pick("kai", KaiNames) != null; } }
         public static string Interface { get { return Mac ? List(Pick("sans", "PingFang SC", "Hiragino Sans GB", "Heiti SC"), "Helvetica Neue") : "Microsoft YaHei UI, Segoe UI"; } }
-        public static string Body(Preferences p) { return p.Kai ? Kai : p.Serif ? Serif : Sans; }
+
+        // The three body fonts on Windows come from the "fonts" folder next to the app (AppFonts): LXGW ZhiSong
+        // (霞鹜致宋), Source Han Serif Regular (思源宋体) and LXGW WenKai (霞鹜文楷). Each has the earlier list behind it,
+        // for characters it lacks and for a computer without the folder, where the buttons show 宋体 / 黑体 / 楷体 again.
+        sealed class Choice { public string Font, Zh, En, List; }
+        static readonly Choice[] downloaded = {
+            new Choice { Font = "LXGW ZhiSong CL", Zh = "霞鹜致宋", En = "LXGW ZhiSong", List = "LXGW ZhiSong CL, Source Han Serif CN, Noto Serif SC, SimSun" },
+            new Choice { Font = "Source Han Serif CN", Zh = "思源宋体", En = "Source Han Serif", List = "Source Han Serif CN, Noto Serif SC, SimSun" },
+            new Choice { Font = "LXGW WenKai", Zh = "霞鹜文楷", En = "LXGW WenKai", List = "LXGW WenKai, KaiTi, SimSun" },
+        };
+        static bool Installed(string family) {
+            if (AppFonts.Has(family)) return true;
+            if (installed == null) installed = new HashSet<string>(FontManager.Current.SystemFonts.Select(f => f.Name));
+            return installed.Contains(family);
+        }
+        static string Chosen(int i, string earlier) { return !Mac && Installed(downloaded[i].Font) ? downloaded[i].List : earlier; }
+        // The names on the three font buttons: the downloaded font's own name when it is installed.
+        public static string[] Labels() {
+            string[][] earlier = { new[] { "宋体", "Serif" }, new[] { "黑体", "Sans" }, new[] { "楷体", "Kai" } };
+            return Enumerable.Range(0, 3).Select(i => !Mac && Installed(downloaded[i].Font) ? Text.L(downloaded[i].Zh, downloaded[i].En) : Text.L(earlier[i][0], earlier[i][1])).ToArray();
+        }
+        // An imported font (Preferences.BodyFamily) overrides the three buttons while it is there; the serif list
+        // behind it draws the characters it lacks.
+        public static bool UsesImported(Preferences p) { return !string.IsNullOrEmpty(p.BodyFamily) && AppFonts.Imported.Contains(p.BodyFamily); }
+        public static string Body(Preferences p) {
+            if (UsesImported(p)) return p.BodyFamily + ", " + Chosen(0, Serif);
+            return p.Kai ? Chosen(2, Kai) : p.Serif ? Chosen(0, Serif) : Chosen(1, Sans);
+        }
+        public static string Mono { get { return Mac ? "Menlo, " + Sans : "Consolas, Microsoft YaHei UI"; } }
     }
 
     static class Text {

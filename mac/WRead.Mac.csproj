@@ -7,7 +7,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WRead</AssemblyName>
     <RootNamespace>WRead</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
@@ -18,8 +18,12 @@
     <ApplicationManifest>..\src\reader.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="..\src\Book.cs;..\src\SearchIndex.cs;..\src\PreferenceStore.cs;..\src\Chapters.cs;..\src\ChapterRules.cs;..\src\Convert.cs;..\src\PdfWriter.cs;..\src\PdfText.cs;..\src\Rich.cs;..\src\Html.cs;..\src\Formats.cs;..\src\Md.cs;..\src\Math.cs;..\src\MathMl.cs;..\src\Tex.cs;..\src\Office.cs;..\src\Ebooks.cs;..\src\EpubWriter.cs;..\src\ReadingTimer.cs;..\src\Lang.cs;..\src\UiText.cs;..\src\ThemeColors.cs" LinkBase="Shared" />
+    <Compile Include="..\src\Book.cs;..\src\SearchIndex.cs;..\src\PreferenceStore.cs;..\src\Chapters.cs;..\src\ChapterRules.cs;..\src\Convert.cs;..\src\PdfWriter.cs;..\src\PdfText.cs;..\src\Rich.cs;..\src\Html.cs;..\src\Formats.cs;..\src\Md.cs;..\src\Math.cs;..\src\MathMl.cs;..\src\Tex.cs;..\src\Office.cs;..\src\Ebooks.cs;..\src\EpubWriter.cs;..\src\ReadingTimer.cs;..\src\Lang.cs;..\src\UiText.cs;..\src\ThemeColors.cs;..\tests\BenchShared.cs" LinkBase="Shared" />
     <EmbeddedResource Include="..\src\Logo.png" LogicalName="Logo.png" />
+    <!-- Body fonts built into the exe (see AppFonts in FontRuns.cs): LXGW ZhiSong CL, Source Han Serif CN Regular, LXGW WenKai Regular.
+         Their licences (../licenses) go with them and are unpacked next to them. -->
+    <EmbeddedResource Include="..\fonts\*.ttf;..\fonts\*.otf" LogicalName="fonts/%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\licenses\*.*" LogicalName="fonts/licenses/%(Filename)%(Extension)" Condition="Exists('..\fonts')" />
     <Compile Remove="tests\**" />
     <AvaloniaResource Remove="tests\**" />
     <None Remove="tests\**" />

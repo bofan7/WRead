@@ -28,7 +28,21 @@ namespace WRead {
         Border toolbar;
         readonly DispatcherTimer renderTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
         // Text blocks of the pages on screen, by page, for search marks.
-        readonly Dictionary<int, SelectableTextBlock> bodies = new Dictionary<int, SelectableTextBlock>(), headings = new Dictionary<int, SelectableTextBlock>();
+        readonly Dictionary<int, SelectableTextBlock> headings = new Dictionary<int, SelectableTextBlock>();
+        // A page's body text: one block, or one per paragraph, each with where its text starts in the page's text.
+        // Formatted text (Spans set) can hold inline formulas, each one character in the block for its whole TeX source
+        // in the page's text; Plain maps the block's positions to the text's (null when they are the same).
+        sealed class TextPart {
+            public SelectableTextBlock Block; public int Start; public string Text;
+            public List<RichInline> Spans; public BlockKind Kind; public int[] Plain;
+            public int ToPlain(int blockIndex) { return Plain == null ? blockIndex : Plain[Math.Max(0, Math.Min(Plain.Length - 1, blockIndex))]; }
+            public int ToBlock(int plainIndex) {
+                if (Plain == null) return plainIndex;
+                int i = Array.BinarySearch(Plain, plainIndex);
+                return i >= 0 ? i : Math.Min(Plain.Length - 1, ~i);
+            }
+        }
+        readonly Dictionary<int, List<TextPart>> bodies = new Dictionary<int, List<TextPart>>();
         int suppressScroll;
         double lastScale = 1;
         int Step { get { return pref.Layout == 2 ? 2 : 1; } }
@@ -44,6 +58,8 @@ namespace WRead {
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
             grid.Children.Add(viewer);
             grid.Children.Add(BuildSearchBar());
+            grid.Children.Add(BuildExitFullScreen());
+            WireSelection();
 
             toolbar = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Padding = new Thickness(4, 5) };
             relabel.Add(() => { toolbar.Background = B(pal.Surface); toolbar.BorderBrush = B(pal.Line); });
@@ -53,7 +69,7 @@ namespace WRead {
             Tip(pageEntry, "PageTip");
             pageEntry.KeyDown += (s, e) => {
                 if (e.Key != Key.Enter) return;
-                int v; if (int.TryParse(pageEntry.Text, out v)) Go(Math.Max(1, Math.Min(book.Count, v)) - 1);
+                int v; if (int.TryParse(pageEntry.Text, out v)) JumpTo(Math.Max(1, Math.Min(book.Count, v)) - 1);
                 pageEntry.Text = (page + 1).ToString(); viewer.Focus(); e.Handled = true;
             };
             pageTotal = Plain("", 12, true); pageTotal.Margin = new Thickness(6, 0);
@@ -63,7 +79,9 @@ namespace WRead {
             bar.Children.Add(Glyph(Icons.Minus, () => ChangeZoom(-10), "ZoomOut"));
             bar.Children.Add(Glyph(Icons.Plus, () => ChangeZoom(10), "ZoomIn"));
             bar.Children.Add(Divider());
-            markButton = Glyph(Icons.Star, ToggleMark, "MarkTip");
+            markButton = Glyph(Icons.Star, ToggleMark, null);
+            relabel.Add(() => ToolTip.SetTip(markButton, Text.L("书签 (Ctrl+D) · 右键编辑备注", "Bookmark (Ctrl+D) · Right-click to edit the note")));
+            markButton.AddHandler(PointerReleasedEvent, (s, e) => { if (e.InitialPressMouseButton == MouseButton.Right) { EditNote(); e.Handled = true; } }, Avalonia.Interactivity.RoutingStrategies.Tunnel, true);
             bar.Children.Add(markButton);
             bar.Children.Add(Divider());
             bar.Children.Add(Glyph(Icons.Full, ToggleFullScreen, "FullBarTip"));
@@ -86,7 +104,7 @@ namespace WRead {
         // Builds the pages for the current layout. Continuous reading uses a virtualising list, so long books stay quick.
         void Render() {
             if (book == null || viewer == null) return;
-            bodies.Clear(); headings.Clear(); pdfCache.Clear();
+            bodies.Clear(); headings.Clear(); pdfLayers.Clear(); pdfCache.Clear();
             int keep = page;
             if (pref.Layout == 0) {
                 pageList = new ItemsControl {
@@ -138,7 +156,7 @@ namespace WRead {
 
         Control TextPage(int n) {
             var part = book.Pages[n];
-            var font = new FontFamily(Fonts.Body(pref));
+            string font = Fonts.Body(pref);
             var content = new StackPanel();
             var header = new DockPanel();
             var folio = new TextBlock { Text = (n + 1).ToString("00") + "  /  " + book.Count.ToString("00"), FontSize = 12, Foreground = B(pal.Muted), FontFamily = new FontFamily("Menlo, Consolas") };
@@ -154,27 +172,61 @@ namespace WRead {
                 Track(headings, title, n, part.Heading, true);
                 content.Children.Add(title);
             }
-            var body = Block(part.Body, pref.FontSize, font);
-            body.LineHeight = pref.FontSize * pref.LineHeight;
-            Track(bodies, body, n, part.Body, false);
-            content.Children.Add(body);
-            return new Border {
-                Width = 640, MinHeight = 560, Padding = new Thickness(42, 29, 42, 37), Child = content, VerticalAlignment = VerticalAlignment.Top,
+            // With paragraph spacing, each line of plain text is a paragraph of its own, as in the Windows app;
+            // Avalonia has no spacing between paragraphs of one text block.
+            var parts = new List<TextPart>();
+            Control bodyHost;
+            if (part.Blocks != null) {
+                bodyHost = RichBody(part, font, parts);
+                content.Children.Add(bodyHost);
+            } else if (pref.ParagraphGap > 0) {
+                var column = new StackPanel { Spacing = pref.ParagraphGap };
+                int start = 0;
+                foreach (var line in part.Body.Split('\n')) {
+                    var block = Block(line, pref.FontSize, font);
+                    block.LineHeight = pref.FontSize * pref.LineHeight;
+                    parts.Add(new TextPart { Block = block, Start = start, Text = line });
+                    column.Children.Add(block);
+                    start += line.Length + 1;
+                }
+                content.Children.Add(column);
+                bodyHost = column;
+            } else {
+                var body = Block(part.Body, pref.FontSize, font);
+                body.LineHeight = pref.FontSize * pref.LineHeight;
+                parts.Add(new TextPart { Block = body, Start = 0, Text = part.Body });
+                content.Children.Add(body);
+                bodyHost = body;
+            }
+            TrackBody(n, parts, bodyHost);
+            var paper = new Border {
+                Width = TextWidth, MinHeight = 560, Padding = new Thickness(42, 29, 42, 37), Child = content, VerticalAlignment = VerticalAlignment.Top,
                 Background = B(pal.Paper), BorderBrush = B(pal.Line), BorderThickness = new Thickness(1)
             };
+            // Greyscale smoothing for page text, as in the Windows app: thin strokes (KaiTi especially) get no ClearType colour fringes.
+            RenderOptions.SetTextRenderingMode(paper, TextRenderingMode.Antialias);
+            return paper;
         }
-        SelectableTextBlock Block(string text, double size, FontFamily font) {
-            return new SelectableTextBlock {
-                Text = text, FontSize = size, FontFamily = font, Foreground = B(pal.PageInk), TextWrapping = TextWrapping.Wrap,
-                SelectionBrush = Faded(pal.Accent, .3), SelectionForegroundBrush = B(pal.PageInk)
+        // The font list is kept in Tag, so marks and formatting split the text by the same fonts.
+        SelectableTextBlock Block(string text, double size, string fonts) {
+            return new PageText {
+                FontSize = size, FontFamily = FontRuns.Primary(fonts), Foreground = B(pal.PageInk), TextWrapping = TextWrapping.Wrap,
+                HighlightBrush = Faded(pal.Accent, .3), Tag = fonts
             };
         }
-        // Keeps a page's text block in the lookup while it is on screen, with its search marks.
+        // Keeps a page's title in the lookup while it is on screen, with its search marks.
         void Track(Dictionary<int, SelectableTextBlock> map, SelectableTextBlock block, int n, string text, bool heading) {
-            block.AttachedToVisualTree += delegate { map[n] = block; Mark(block, n, text, heading); };
+            block.AttachedToVisualTree += delegate { map[n] = block; Mark(block, n, text, heading); PaintSelection(n); };
             block.DetachedFromVisualTree += delegate { SelectableTextBlock now; if (map.TryGetValue(n, out now) && now == block) map.Remove(n); };
             Mark(block, n, text, heading);
         }
+        // The same for the body, which is one text block or one per paragraph.
+        void TrackBody(int n, List<TextPart> parts, Control host) {
+            host.AttachedToVisualTree += delegate { bodies[n] = parts; MarkBody(n, parts); PaintSelection(n); };
+            host.DetachedFromVisualTree += delegate { List<TextPart> now; if (bodies.TryGetValue(n, out now) && now == parts) bodies.Remove(n); };
+            MarkBody(n, parts);
+        }
+        int TextWidth { get { return Math.Max(480, Math.Min(920, pref.TextWidth)); } }
 
         // PDF pages are drawn by PDFium in the background at the size they are shown, and kept for quick scrolling back.
         readonly Dictionary<string, WriteableBitmap> pdfCache = new Dictionary<string, WriteableBitmap>();
@@ -187,15 +239,25 @@ namespace WRead {
                 int pixels = (int)Math.Ceiling(Math.Min(4096, size.Width * scale * RenderScaling));
                 string key = n + "/" + pixels + "/" + pref.Theme;
                 WriteableBitmap bitmap;
+                var current = book;
                 if (!pdfCache.TryGetValue(key, out bitmap)) {
-                    var current = book;
                     try { bitmap = await current.RenderPdf(n, pixels, pal.PageInk, pal.Paper, pal.Night); }
                     catch (Exception ex) { holder.Child = new TextBlock { Text = Text.L("此页无法显示。", "This page cannot be shown. ") + ex.Message, Foreground = B(pal.Ink), Margin = new Thickness(20), TextWrapping = TextWrapping.Wrap }; return; }
                     if (current != book) return;
                     if (pdfCache.Count > 24) pdfCache.Clear();
                     pdfCache[key] = bitmap;
                 }
-                holder.Child = new Image { Source = bitmap, Stretch = Stretch.Fill };
+                var picture = new Grid();
+                picture.Children.Add(new Image { Source = bitmap, Stretch = Stretch.Fill });
+                holder.Child = picture;
+                // The page's text over the picture, for selecting, copying and search marks; read in the background.
+                PdfPageLayout layout;
+                try { layout = await current.PdfLayout(n); } catch (Exception) { return; }
+                if (current != book || holder.Child != picture || layout.Text.Length == 0) return;
+                var layer = new PdfTextLayer(layout) { Selection = Faded(pal.Accent, .3), Mark = Faded(pal.Accent, .22), Current = Faded(pal.Accent, .5) };
+                layer.AttachedToVisualTree += delegate { pdfLayers[n] = layer; MarkPdf(n, layer); PaintSelection(n); };
+                layer.DetachedFromVisualTree += delegate { PdfTextLayer now; if (pdfLayers.TryGetValue(n, out now) && now == layer) pdfLayers.Remove(n); };
+                picture.Children.Add(layer);
             };
             return holder;
         }
@@ -240,15 +302,21 @@ namespace WRead {
             if (pref.Layout == 0 && pageList != null) Jump(page); else Render();
         }
         // Scrolls continuous pages so the page's top is at the top of the reading area.
-        void Jump(int n) {
+        // A list that was just made (after a change of width, size or zoom) has no layout yet and ignores the first
+        // ScrollIntoView, which left the reading area at the top of the book; so this tries again until the page is there.
+        void Jump(int n) { Jump(n, 0); }
+        void Jump(int n, int attempt) {
             if (pageList == null) return;
+            var list = pageList;
             suppressScroll++;
-            pageList.ScrollIntoView(n);
+            list.ScrollIntoView(n);
             Dispatcher.UIThread.Post(() => {
                 try {
-                    var c = pageList.ContainerFromIndex(n);
+                    if (list != pageList) return;
+                    var c = list.ContainerFromIndex(n);
                     var at = c == null ? null : c.TranslatePoint(new Point(0, 0), viewer);
-                    if (at != null) viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + at.Value.Y - (n == 0 ? 21 : 8)));
+                    if (at == null) { if (attempt < 5) Jump(n, attempt + 1); return; }
+                    viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + at.Value.Y - (n == 0 ? 21 : 8)));
                 } finally { Dispatcher.UIThread.Post(() => suppressScroll--, DispatcherPriority.Background); }
             }, DispatcherPriority.Loaded);
         }
@@ -422,7 +490,13 @@ namespace WRead {
             hits = new SearchIndex(); hitIndex = -1; searchedQuery = query; searchedBook = current;
             MarkAll();
             var rows = new List<SearchResult>();
-            if (query.Length > 0 && !current.IsPdf) {
+            if (query.Length > 0 && current.IsPdf && !current.PdfTextRead.IsCompleted) {
+                // A PDF's text is read in the background after it opens; search waits for it.
+                searchCount.Text = Text.L("读取文字…", "Reading text…");
+                await current.PdfTextRead;
+                if (version != searchVersion || query != (searchBox.Text ?? "")) return;
+            }
+            if (query.Length > 0) {
                 searchCount.Text = Text.L("搜索中…", "Searching…");
                 var done = await Task.Run(() => { var found = new SearchIndex(current, query); return Tuple.Create(found, current.Results(found.First(MaxHits), query.Length)); });
                 if (version != searchVersion || query != (searchBox.Text ?? "")) return;
@@ -471,39 +545,64 @@ namespace WRead {
         // Goes to match number index (a result clicked in the list, or the next one) and puts the list away.
         public void ShowResult(int index) {
             if (index < 0 || index >= hits.Count || searchedQuery != (searchBox.Text ?? "")) return;
+            // The first result shown remembers where reading was, so Alt+← comes back to it.
+            if (hitIndex < 0) RememberJump();
             hitIndex = index;
             bool inList = resultsList.IsKeyboardFocusWithin;
             ShowResults(false); SearchStatus();
             if (inList) viewer.Focus();
             var hit = hits[hitIndex];
-            bool shown = pref.Layout == 0 ? bodies.ContainsKey(hit.Page) || headings.ContainsKey(hit.Page) : hit.Page >= page && hit.Page < page + Step;
+            bool shown = pref.Layout == 0 ? bodies.ContainsKey(hit.Page) || headings.ContainsKey(hit.Page) || pdfLayers.ContainsKey(hit.Page) : hit.Page >= page && hit.Page < page + Step;
             if (!shown) Go(hit.Page);
             MarkAll();
             Dispatcher.UIThread.Post(() => ShowHit(hit), DispatcherPriority.Loaded);
         }
         void ShowHit(SearchHit hit) {
-            SelectableTextBlock block;
-            if (!(hit.InHeading ? headings : bodies).TryGetValue(hit.Page, out block) || block.TextLayout == null) return;
-            var rect = block.TextLayout.HitTestTextPosition(hit.Start);
+            SelectableTextBlock block = null;
+            int at0 = hit.Start;
+            List<TextPart> parts;
+            PdfTextLayer pdf;
+            if (pdfLayers.TryGetValue(hit.Page, out pdf)) {
+                var where = pdf.TranslatePoint(pdf.CharacterRect(hit.Start).TopLeft, viewer);
+                if (where != null) ScrollToShow(where.Value.Y);
+                if (pref.Layout == 0 && hit.Page != page) { page = hit.Page; SyncNav(); UpdateStatus(); }
+                return;
+            }
+            if (hit.InHeading) headings.TryGetValue(hit.Page, out block);
+            else if (bodies.TryGetValue(hit.Page, out parts)) {
+                var part = parts.LastOrDefault(p => p.Start <= hit.Start) ?? parts.FirstOrDefault();
+                if (part != null) { block = part.Block; at0 = part.ToBlock(hit.Start - part.Start); }
+            }
+            if (block == null || block.TextLayout == null) return;
+            var rect = block.TextLayout.HitTestTextPosition(at0);
             var at = block.TranslatePoint(rect.TopLeft, viewer);
             if (at == null) return;
             double h = viewer.Viewport.Height, y = at.Value.Y;
-            if (y < h * .15 || y > h * .85) { suppressScroll++; viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + y - h * .35)); Dispatcher.UIThread.Post(() => suppressScroll--, DispatcherPriority.Background); }
+            ScrollToShow(y);
             if (pref.Layout == 0 && hit.Page != page) { page = hit.Page; SyncNav(); UpdateStatus(); }
+        }
+        // Scrolls so a point (y in the reading area) is a third of the way down, unless it is already well in view.
+        void ScrollToShow(double y) {
+            double h = viewer.Viewport.Height;
+            if (y >= h * .15 && y <= h * .85) return;
+            suppressScroll++;
+            viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + y - h * .35));
+            Dispatcher.UIThread.Post(() => suppressScroll--, DispatcherPriority.Background);
         }
         public void SearchStatus() {
             if (searchCount == null || book == null) return;
             string query = searchBox.Text ?? "";
-            searchCount.Text = query.Length == 0 ? "" : book.IsPdf ? Text.L("PDF 不支持", "Not for PDF") : hits.Count == 0 ? Text.L("无结果", "No results")
+            searchCount.Text = query.Length == 0 ? "" : book.IsPdf && hits.Count == 0 && book.PdfTextRead.IsCompleted && !book.PdfHasText ? Text.L("PDF 无文字层", "No text in this PDF") : hits.Count == 0 ? Text.L("无结果", "No results")
                 : (hitIndex < 0 ? "" : (hitIndex + 1) + " / ") + hits.Count  + (hitIndex < 0 ? Text.L(" 个结果", " results") : "");
             searchPrev.IsEnabled = searchNext.IsEnabled = hits.Count > 0;
         }
         void MarkAll() {
-            foreach (var kv in bodies.ToList()) Mark(kv.Value, kv.Key, book.Pages[kv.Key].Body, false);
+            foreach (var kv in bodies.ToList()) MarkBody(kv.Key, kv.Value);
             foreach (var kv in headings.ToList()) Mark(kv.Value, kv.Key, book.Pages[kv.Key].Heading, true);
+            foreach (var kv in pdfLayers.ToList()) MarkPdf(kv.Key, kv.Value);
         }
-        // Marks the matches in one text block; the current match is darker.
-        void Mark(SelectableTextBlock block, int n, string text, bool heading) {
+        // The matches on page n, in its title or its body, by where they start in that text; the current one is true.
+        List<KeyValuePair<int, bool>> MarksFor(int n, bool heading) {
             var mine = new List<KeyValuePair<int, bool>>();
             if (searchedQuery != null && searchedBook == book) {
                 int first = hits.FirstOnPage(n);
@@ -512,62 +611,52 @@ namespace WRead {
                 for (int i = first; i < hits.FirstOnPage(n + 1); i++)
                     if (hits[i].InHeading == heading) mine.Add(new KeyValuePair<int, bool>(hits[i].Start, i == hitIndex));
             }
-            if (!heading && book.Pages[n].Blocks != null) {
-                RenderFormatted(block, book.Pages[n], mine);
+            return mine;
+        }
+        void Mark(SelectableTextBlock block, int n, string text, bool heading) { Paint(block, text, MarksFor(n, heading), heading); }
+        // PDF pages on screen with their text layers, for marks and selection.
+        readonly Dictionary<int, PdfTextLayer> pdfLayers = new Dictionary<int, PdfTextLayer>();
+        void MarkPdf(int n, PdfTextLayer layer) { layer.SetMarks(MarksFor(n, false), searchedQuery == null ? 0 : searchedQuery.Length); }
+        // Each paragraph block gets the matches that reach into it, counted from its own start.
+        void MarkBody(int n, List<TextPart> parts) {
+            var marks = MarksFor(n, false);
+            int len = searchedQuery == null ? 0 : searchedQuery.Length;
+            foreach (var part in parts) {
+                var mine = marks.Where(m => m.Key < part.Start + part.Text.Length && m.Key + len > part.Start)
+                    .Select(m => new KeyValuePair<int, bool>(m.Key - part.Start, m.Value)).ToList();
+                if (part.Spans != null && Environment.GetEnvironmentVariable("WREAD_EXP_PLAIN") != "1") PaintRich(part, mine);
+                else Paint(part.Block, part.Text, mine, false);
+            }
+        }
+        // Marks the matches in one text block; the current match is darker.
+        void Paint(SelectableTextBlock block, string text, List<KeyValuePair<int, bool>> mine, bool heading) {
+            string fonts = block.Tag as string ?? Fonts.Body(pref);
+            // One font for the whole text and nothing marked: plain text is quickest to lay out.
+            if (mine.Count == 0 && FontRuns.Single(fonts) != null) {
+                if (block.Inlines != null && block.Inlines.Count > 0) block.Inlines = null;
+                if (block.Text != text) block.Text = text;
                 return;
             }
-            if (mine.Count == 0) { if (block.Inlines != null && block.Inlines.Count > 0) { block.Inlines = null; block.Text = text; } return; }
-            int len = searchedQuery.Length, pos = 0;
+            int len = searchedQuery == null ? 0 : searchedQuery.Length, pos = 0;
             var inlines = new InlineCollection();
+            Action<int, int, IBrush> add = (from, count, mark) => FontRuns.Split(text, from, count, fonts, (s, l, family, weight) => {
+                var run = new Run(text.Substring(s, l)) { FontFamily = family, Background = mark };
+                // Headings keep the block's bold.
+                if (weight != null && !heading) run.FontWeight = weight.Value;
+                inlines.Add(run);
+            });
             foreach (var m in mine.OrderBy(m => m.Key)) {
-                if (m.Key > pos) inlines.Add(new Run(text.Substring(pos, m.Key - pos)));
-                int start = Math.Max(0, m.Key);
+                if (m.Key > pos) add(pos, m.Key - pos, null);
+                int start = Math.Max(pos, Math.Max(0, m.Key));
                 int end = Math.Min(text.Length, m.Key + len);
-                inlines.Add(new Run(text.Substring(start, end - start)) { Background = Faded(pal.Accent, m.Value ? .45 : .2) });
-                pos = end;
+                if (end > start) add(start, end - start, Faded(pal.Accent, m.Value ? .45 : .2));
+                pos = Math.Max(pos, end);
             }
-            if (pos < text.Length) inlines.Add(new Run(text.Substring(pos)));
+            if (pos < text.Length) add(pos, text.Length - pos, null);
             block.Text = null; block.Inlines = inlines;
         }
-        // Keep text positions identical to RichText.Plain for search and selection.
-        void RenderFormatted(SelectableTextBlock block, LeafPage leaf, List<KeyValuePair<int, bool>> marks) {
-            var runs = new InlineCollection();
-            int offset = 0, match = 0;
-            bool first = true;
-            void Append(string text, InlineStyle style, BlockKind kind) {
-                int pos = 0;
-                while (pos < text.Length) {
-                    while (match < marks.Count && marks[match].Key + searchedQuery.Length <= offset) match++;
-                    bool active = match < marks.Count && marks[match].Key <= offset;
-                    int length = text.Length - pos;
-                    if (match < marks.Count)
-                        length = Math.Min(length, marks[match].Key + (active ? searchedQuery.Length : 0) - offset);
-                    var run = new Run(text.Substring(pos, length));
-                    if (kind == BlockKind.Heading || style.HasFlag(InlineStyle.Bold)) run.FontWeight = FontWeight.Bold;
-                    if (kind == BlockKind.Heading) run.FontSize = pref.FontSize * 1.2;
-                    if (style.HasFlag(InlineStyle.Italic)) run.FontStyle = FontStyle.Italic;
-                    if (kind == BlockKind.Code || style.HasFlag(InlineStyle.Code)) run.FontFamily = new FontFamily("Menlo, Consolas");
-                    if (kind == BlockKind.Quote) run.Foreground = B(pal.Muted);
-                    if (active) run.Background = Faded(pal.Accent, marks[match].Value ? .45 : .2);
-                    runs.Add(run);
-                    pos += length;
-                    offset += length;
-                }
-            }
-            foreach (var part in leaf.Blocks) {
-                if (!part.HasText) continue;
-                IEnumerable<List<RichInline>> paragraphs = part.Kind == BlockKind.Table
-                    ? part.Rows.SelectMany(row => row) : new[] { part.Inlines };
-                foreach (var paragraph in paragraphs) {
-                    if (!first) Append("\n", InlineStyle.None, BlockKind.Paragraph);
-                    first = false;
-                    foreach (var span in paragraph) Append(span.Text, span.Style, part.Kind);
-                }
-            }
-            block.Text = null;
-            block.Inlines = runs;
-        }
-        public int MarkedBlocks { get { return bodies.Values.Concat(headings.Values).Count(b => b.Inlines != null && b.Inlines.Count > 1); } }
+        // Text is also split into runs by font, so a block counts as marked only when a run has a highlight.
+        public int MarkedBlocks { get { return bodies.Values.SelectMany(p => p.Select(x => x.Block)).Concat(headings.Values).Count(b => b.Inlines != null && b.Inlines.OfType<Run>().Any(r => r.Background != null)); } }
 
         // ---------- Eye-rest reminder ----------
         public static readonly TimeSpan RestEvery = TimeSpan.FromMinutes(30), RestSnooze = TimeSpan.FromMinutes(5);

@@ -15,6 +15,41 @@ namespace WRead {
         int PdfPageCount { get { return Pdf.PageCount; } }
         async Task OpenPdf(string path) {
             Pdf = await Task.Run(() => PdfiumDocument.Open(path));
+            // Each page's text goes into Pages as it is read, so search and copying work as for other books.
+            int count = PdfPageCount;
+            layouts = new TaskCompletionSource<PdfPageLayout>[count];
+            for (int n = 0; n < count; n++) { Pages.Add(new LeafPage("", "", false)); layouts[n] = new TaskCompletionSource<PdfPageLayout>(); }
+            pdfText = Task.Run(ReadLayouts);
+        }
+
+        // Where each page's characters are, from PDFium, read in the background: pages asked for first, then the rest.
+        TaskCompletionSource<PdfPageLayout>[] layouts;
+        Task pdfText;
+        readonly System.Collections.Generic.List<int> wanted = new System.Collections.Generic.List<int>();
+        public Task<PdfPageLayout> PdfLayout(int n) {
+            lock (wanted) if (!layouts[n].Task.IsCompleted) wanted.Add(n);
+            return layouts[n].Task;
+        }
+        // Finishes once every page's text is in Pages.
+        public Task PdfTextRead { get { return pdfText ?? Task.FromResult(true); } }
+        // Whether any page has text; a scanned book without a text layer has none.
+        public bool PdfHasText { get { return Pages.Exists(p => p.Body.Length > 0); } }
+        void ReadLayouts() {
+            int next = 0;
+            for (int left = layouts.Length; left > 0; left--) {
+                int n = -1;
+                lock (wanted) {
+                    while (wanted.Count > 0 && n < 0) {
+                        int asked = wanted[wanted.Count - 1]; wanted.RemoveAt(wanted.Count - 1);
+                        if (!layouts[asked].Task.IsCompleted) n = asked;
+                    }
+                }
+                if (n < 0) { while (layouts[next].Task.IsCompleted) next++; n = next; }
+                var layout = PdfPageLayout.Empty;
+                try { layout = Pdf.Text(n); } catch (Exception) { }
+                Pages[n].Body = layout.Text;
+                layouts[n].TrySetResult(layout);
+            }
         }
         // Page size in points (1/72 inch).
         public Size PdfPageSize(int index) { return Pdf.PageSize(index); }
@@ -88,6 +123,46 @@ namespace WRead {
             }
         }
 
+        // A page's text and where each character is, as fractions of the page as it is drawn (rotation included).
+        // PDFium adds a line break between printed lines; those, and spaces it adds, have no box.
+        public PdfPageLayout Text(int index) {
+            lock (Gate) {
+                IntPtr page = Native.FPDF_LoadPage(doc, index);
+                if (page == IntPtr.Zero) return PdfPageLayout.Empty;
+                IntPtr text = Native.FPDFText_LoadPage(page);
+                try {
+                    if (text == IntPtr.Zero) return PdfPageLayout.Empty;
+                    var size = PageSize(index);
+                    const int W = 10000;
+                    int H = (int)Math.Round(W * size.Height / size.Width);
+                    int count = Native.FPDFText_CountChars(text);
+                    var chars = new System.Text.StringBuilder(count);
+                    var boxes = new System.Collections.Generic.List<float>(count * 4);
+                    for (int i = 0; i < count; i++) {
+                        uint code = Native.FPDFText_GetUnicode(text, i);
+                        if (code == '\r') continue; // \r\n line ends become \n
+                        if (code == 0 || code == 0xFFFE || code == 0xFFFF) continue;
+                        string ch = code > 0xFFFF ? char.ConvertFromUtf32((int)code) : ((char)code).ToString();
+                        double l = 0, r = 0, b = 0, t = 0;
+                        bool boxed = code != '\n' && code != ' ' && Native.FPDFText_GetCharBox(text, i, out l, out r, out b, out t) != 0 && r > l;
+                        float x1 = float.NaN, y1 = float.NaN, x2 = float.NaN, y2 = float.NaN;
+                        if (boxed) {
+                            int ax, ay, bx, by;
+                            Native.FPDF_PageToDevice(page, 0, 0, W, H, 0, l, t, out ax, out ay);
+                            Native.FPDF_PageToDevice(page, 0, 0, W, H, 0, r, b, out bx, out by);
+                            x1 = Math.Min(ax, bx) / (float)W; x2 = Math.Max(ax, bx) / (float)W;
+                            y1 = Math.Min(ay, by) / (float)H; y2 = Math.Max(ay, by) / (float)H;
+                        }
+                        foreach (char c in ch) { chars.Append(c); boxes.Add(x1); boxes.Add(y1); boxes.Add(x2); boxes.Add(y2); }
+                    }
+                    return new PdfPageLayout { Text = chars.ToString(), Boxes = boxes.ToArray() };
+                } finally {
+                    if (text != IntPtr.Zero) Native.FPDFText_ClosePage(text);
+                    Native.FPDF_ClosePage(page);
+                }
+            }
+        }
+
         // The same mapping as the Windows app: white paper becomes the theme's paper and black text its ink.
         // At night the page is turned to greyscale first, so bright pictures do not glare.
         static unsafe void Tint(IntPtr address, int stride, int width, int height, Avalonia.Media.Color ink, Avalonia.Media.Color paper, bool night) {
@@ -121,6 +196,12 @@ namespace WRead {
             [DllImport(Lib)] public static extern void FPDFBitmap_FillRect(IntPtr bitmap, int left, int top, int width, int height, uint color);
             [DllImport(Lib)] public static extern void FPDF_RenderPageBitmap(IntPtr bitmap, IntPtr page, int x, int y, int width, int height, int rotate, int flags);
             [DllImport(Lib)] public static extern void FPDFBitmap_Destroy(IntPtr bitmap);
+            [DllImport(Lib)] public static extern IntPtr FPDFText_LoadPage(IntPtr page);
+            [DllImport(Lib)] public static extern void FPDFText_ClosePage(IntPtr textPage);
+            [DllImport(Lib)] public static extern int FPDFText_CountChars(IntPtr textPage);
+            [DllImport(Lib)] public static extern uint FPDFText_GetUnicode(IntPtr textPage, int index);
+            [DllImport(Lib)] public static extern int FPDFText_GetCharBox(IntPtr textPage, int index, out double left, out double right, out double bottom, out double top);
+            [DllImport(Lib)] public static extern int FPDF_PageToDevice(IntPtr page, int startX, int startY, int sizeX, int sizeY, int rotate, double pageX, double pageY, out int deviceX, out int deviceY);
         }
     }
 }

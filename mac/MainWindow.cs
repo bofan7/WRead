@@ -25,7 +25,11 @@ namespace WRead {
         public Book Book;
         public int Page = -1;
         public Border Header;
+        // Places to go back and forward to (Alt+← / Alt+→), as in the Windows app.
+        public readonly Stack<ReadingPlace> Back = new Stack<ReadingPlace>(), Forward = new Stack<ReadingPlace>();
     }
+    // A reading position: the page and how far down it the top of the reading area was (0 to 1).
+    sealed class ReadingPlace { public int Page; public double Offset; }
 
     // WRead's main window for macOS. It follows the Windows app's layout and behaviour:
     // tabs across the top, contents on the left, the reading area, and reading settings on the right.
@@ -65,6 +69,7 @@ namespace WRead {
 
             Title = "WRead"; Width = 1240; Height = 820; MinWidth = 720; MinHeight = 480;
             WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            FitToScreen();
             FontFamily = new FontFamily(Fonts.Interface);
             using (var s = typeof(MainWindow).Assembly.GetManifestResourceStream("Logo.png")) {
                 var ms = new MemoryStream(); s.CopyTo(ms); ms.Position = 0;
@@ -78,6 +83,13 @@ namespace WRead {
             AddHandler(DragDrop.DragOverEvent, (s, e) => { e.DragEffects = e.Data.Contains(DataFormats.Files) ? DragDropEffects.Copy : DragDropEffects.None; });
             AddHandler(DragDrop.DropEvent, (s, e) => { var items = e.Data.GetFiles(); if (items != null) OpenStorageItems(items); });
             AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
+            AddHandler(PointerMovedEvent, (s, e) => { if (!IgnoreRealPointer) PointerAt(e.GetPosition(this).Y); }, RoutingStrategies.Tunnel, true);
+            // The mouse's side buttons go back and forward, as in a browser.
+            AddHandler(PointerPressedEvent, (s, e) => {
+                var props = e.GetCurrentPoint(this).Properties;
+                if (props.IsXButton1Pressed) { Travel(true); e.Handled = true; }
+                else if (props.IsXButton2Pressed) { Travel(false); e.Handled = true; }
+            }, RoutingStrategies.Tunnel);
             Activated += delegate { UpdateTimer(); };
             Deactivated += delegate { UpdateTimer(); };
             saveTimer.Tick += delegate { saveTimer.Stop(); Save(); };
@@ -97,6 +109,26 @@ namespace WRead {
                 await Restore(restore);
                 await Open(files.Where(File.Exists));
             };
+        }
+
+        // The window, title bar included, fits the screen's working area. At 150 % on a 1920 × 1200 screen the
+        // working area is 752 high; a fixed 820 put the title bar, and its close button, above the top of the screen.
+        void FitToScreen() {
+            var screen = Screens?.Primary;
+            if (screen == null) return;
+            double scale = screen.Scaling > 0 ? screen.Scaling : 1;
+            const double frame = 40; // title bar and borders
+            double w = screen.WorkingArea.Width / scale, h = screen.WorkingArea.Height / scale;
+            Width = Math.Max(MinWidth, Math.Min(Width, w * .94));
+            Height = Math.Max(MinHeight, Math.Min(Height, h * .94 - frame));
+        }
+        public bool FitsScreen {
+            get {
+                var screen = Screens?.ScreenFromWindow(this) ?? Screens?.Primary;
+                if (screen == null) return true;
+                var outer = new PixelRect(Position, PixelSize.FromSize(FrameSize ?? ClientSize, screen.Scaling));
+                return outer.Y >= screen.WorkingArea.Y && outer.Bottom <= screen.WorkingArea.Bottom + 2 && outer.Right <= screen.WorkingArea.Right + 2;
+            }
         }
 
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
@@ -129,8 +161,15 @@ namespace WRead {
                 statusBar.Background = B(pal.Surface); statusBar.BorderBrush = B(pal.Line);
                 Background = B(pal.Surface);
             });
-            return root;
+            rootDock = root;
+            // Full screen moves the top bar here, over the page, where it shows while the pointer is at the top edge.
+            chromeLayer = new Grid();
+            var layers = new Grid();
+            layers.Children.Add(root); layers.Children.Add(chromeLayer);
+            return layers;
         }
+        DockPanel rootDock;
+        Grid chromeLayer;
 
         Control BuildTopBar() {
             var g = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*,Auto") };
@@ -157,9 +196,7 @@ namespace WRead {
             var open = Flat(IconText(Icons.Open, "Open"), PickFiles, "OpenTip");
             relabel.Add(() => { open.Background = B(pal.Tint); open.Foreground = B(pal.Accent); });
             right.Children.Add(open);
-            Button convert = null;
-            convert = Flat(Label("Convert"), () => ExportMenu(convert), "ConvertTip");
-            right.Children.Add(convert);
+            right.Children.Add(Flat(Label("Convert"), () => { _ = OpenConverter(); }, "ConvertTip"));
             SizeChanged += delegate {
                 name.IsVisible = Bounds.Width >= 850;
                 foreach (var button in right.Children.OfType<Button>())
@@ -262,7 +299,7 @@ namespace WRead {
                 row.Children.Add(num); row.Children.Add(label);
                 return row;
             }, true);
-            navList.SelectionChanged += (s, e) => { var item = navList.SelectedItem as NavItem; if (!updatingNav && item != null) Go(item.Page); };
+            navList.SelectionChanged += (s, e) => { var item = navList.SelectedItem as NavItem; if (!updatingNav && item != null) JumpTo(item.Page); };
             noMarks = Label("NoMarks", 12, true); noMarks.HorizontalAlignment = HorizontalAlignment.Center; noMarks.VerticalAlignment = VerticalAlignment.Top; noMarks.Margin = new Thickness(0, 30, 0, 0);
             listArea.Children.Add(navList); listArea.Children.Add(noMarks);
             dock.Children.Add(listArea);
@@ -305,16 +342,17 @@ namespace WRead {
             s.Children.Add(colorButtons); s.Children.Add(colorError);
             s.Children.Add(Rule());
             s.Children.Add(Section("Layout"));
-            s.Children.Add(Options(() => new[] { Text.L("连续", "Scroll"), Text.L("单页", "Single"), Text.L("双页", "Spread") }, () => pref.Layout, n => { pref.Layout = n; Render(); SaveSoon(); }));
+            s.Children.Add(Options(() => new[] { Text.L("连续", "Scroll"), Text.L("单页", "Single"), Text.L("双页", "Spread") }, () => pref.Layout, n => { pref.Layout = n; if (n != 0) StopScrolling(); autoCheck.IsEnabled = n == 0; Render(); SaveSoon(); }));
+            s.Children.Add(BuildAutoScroll());
             s.Children.Add(Rule());
             s.Children.Add(Section("Font"));
-            s.Children.Add(Options(() => new[] { Text.L("宋体", "Serif"), Text.L("黑体", "Sans"), Text.L("楷体", "Kai") }, () => pref.Kai ? 2 : pref.Serif ? 0 : 1, n => { pref.Kai = n == 2; if (n < 2) pref.Serif = n == 0; Render(); SaveSoon(); }));
+            s.Children.Add(BuildFontChoices());
             var sizeRow = new DockPanel { Margin = new Thickness(0, 16, 0, 0) };
             var sizeControls = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
             var sizeValue = Plain("", 13); relabel.Add(() => sizeValue.Text = pref.FontSize.ToString());
-            sizeControls.Children.Add(Glyph(Icons.Minus, () => { pref.FontSize = Math.Max(13, pref.FontSize - 1); sizeValue.Text = pref.FontSize.ToString(); Render(); SaveSoon(); }, "Smaller", 11));
+            sizeControls.Children.Add(Glyph(Icons.Minus, () => SetFontSize(pref.FontSize - 1), "Smaller", 11));
             sizeControls.Children.Add(sizeValue);
-            sizeControls.Children.Add(Glyph(Icons.Plus, () => { pref.FontSize = Math.Min(30, pref.FontSize + 1); sizeValue.Text = pref.FontSize.ToString(); Render(); SaveSoon(); }, "Larger", 11));
+            sizeControls.Children.Add(Glyph(Icons.Plus, () => SetFontSize(pref.FontSize + 1), "Larger", 11));
             DockPanel.SetDock(sizeControls, Dock.Right); sizeRow.Children.Add(sizeControls);
             sizeRow.Children.Add(Label("Size", 13, true));
             s.Children.Add(sizeRow);
@@ -322,6 +360,7 @@ namespace WRead {
             s.Children.Add(spacingLabel);
             double[] heights = { 1.5, 1.85, 2.2 };
             s.Children.Add(Options(() => new[] { Text.L("紧凑", "Tight"), Text.L("标准", "Normal"), Text.L("宽松", "Loose") }, () => Array.IndexOf(heights, pref.LineHeight), n => { pref.LineHeight = heights[n]; Render(); SaveSoon(); }));
+            s.Children.Add(BuildTextLayout());
             s.Children.Add(Rule());
             s.Children.Add(Check("Remember", () => pref.Remember, v => { pref.Remember = v; SaveSoon(); }));
             s.Children.Add(Check("CountTime", () => pref.CountTime, v => { Timer.Flush(); pref.CountTime = v; ShowReadingTime(); SaveSoon(); }));
@@ -330,6 +369,90 @@ namespace WRead {
             return panel;
         }
         TextBlock Section(string key) { var t = Label(key, 12, true); t.Margin = new Thickness(0, 0, 0, 9); return t; }
+
+        // ---------- Body font: the three built-in fonts, fonts the reader imported, and the import button ----------
+        Action refreshFonts;
+        Button OptionButton(string label, bool on, Action click) {
+            var b = new Button {
+                Content = label, FontSize = 12, Margin = new Thickness(1.5, 0), Padding = new Thickness(3, 6),
+                HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Center,
+                CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1),
+                Background = B(on ? pal.Tint : pal.Surface), Foreground = B(on ? pal.Accent : pal.Ink), BorderBrush = B(on ? pal.Accent : pal.Line)
+            };
+            b.Click += (s, e) => click();
+            return b;
+        }
+        Control BuildFontChoices() {
+            var panel = new StackPanel();
+            refreshFonts = () => {
+                panel.Children.Clear();
+                bool own = Fonts.UsesImported(pref);
+                int chosen = own ? -1 : pref.Kai ? 2 : pref.Serif ? 0 : 1;
+                var grid = new UniformGrid { Rows = 1 };
+                var labels = Fonts.Labels();
+                for (int i = 0; i < labels.Length; i++) {
+                    int n = i;
+                    grid.Children.Add(OptionButton(labels[i], n == chosen, () => { pref.BodyFamily = null; pref.Kai = n == 2; if (n < 2) pref.Serif = n == 0; FontChanged(); }));
+                }
+                panel.Children.Add(grid);
+                // Imported fonts, one per row, each with a button to remove it.
+                // These rows are made again on every change, so they take their colours directly: the helpers that
+                // follow theme changes (Glyph, Flat, Plain) would add a new follower each time and draw nothing until then.
+                foreach (var family in AppFonts.Imported) {
+                    string f = family;
+                    var row = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+                    var cross = new Avalonia.Controls.Shapes.Path { Data = Geometry.Parse(Icons.Close), Stroke = B(pal.Ink), StrokeThickness = 1.6, StrokeLineCap = PenLineCap.Round };
+                    var crossBox = new Canvas { Width = 24, Height = 24 }; crossBox.Children.Add(cross);
+                    var remove = new Button {
+                        Content = new Viewbox { Child = crossBox, Width = 10, Height = 10 }, Padding = new Thickness(8), Margin = new Thickness(2, 0, 0, 0),
+                        Background = Brushes.Transparent, BorderThickness = new Thickness(1), BorderBrush = Brushes.Transparent, CornerRadius = new CornerRadius(5),
+                        VerticalAlignment = VerticalAlignment.Stretch, Cursor = new Cursor(StandardCursorType.Hand)
+                    };
+                    remove.Click += (s, e) => RemoveImportedFont(f);
+                    ToolTip.SetTip(remove, Text.L("移除这个字体", "Remove this font"));
+                    DockPanel.SetDock(remove, Dock.Right); row.Children.Add(remove);
+                    var pick = OptionButton(f, own && pref.BodyFamily == f, () => { pref.BodyFamily = f; FontChanged(); });
+                    pick.FontFamily = SystemFaces.Family(f);
+                    pick.HorizontalContentAlignment = HorizontalAlignment.Left; pick.Padding = new Thickness(10, 6);
+                    row.Children.Add(pick);
+                    panel.Children.Add(row);
+                }
+                var import = OptionButton(Text.L("导入字体…", "Import font…"), false, PickFontFiles);
+                import.Margin = new Thickness(1.5, 6, 1.5, 0);
+                ToolTip.SetTip(import, Text.L("导入 TTF、OTF 或 TTC 字体，用作正文字体", "Import a TTF, OTF or TTC font for body text"));
+                panel.Children.Add(import);
+            };
+            relabel.Add(() => refreshFonts());
+            return panel;
+        }
+        void FontChanged() { refreshFonts(); Render(); SaveSoon(); }
+        async void PickFontFiles() {
+            var options = new FilePickerOpenOptions {
+                Title = Text.L("导入字体", "Import font"), AllowMultiple = true,
+                FileTypeFilter = new[] { new FilePickerFileType(Text.L("字体文件", "Font files")) { Patterns = new[] { "*.ttf", "*.otf", "*.ttc" }, AppleUniformTypeIdentifiers = new[] { "public.truetype-ttf-font", "public.opentype-font", "public.font" } } }
+            };
+            var picked = await StorageProvider.OpenFilePickerAsync(options);
+            foreach (var path in picked.Select(f => f.TryGetLocalPath()).Where(p => p != null)) {
+                try { ImportFont(path); }
+                catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) {
+                    await Message(Text.L("无法导入字体", "Cannot import the font"), Path.GetFileName(path) + "\n\n" + ex.Message);
+                }
+            }
+        }
+        // Copies a font into WRead's fonts and makes it the body font. Returns its family name.
+        public string ImportFont(string path) {
+            string family = AppFonts.Import(path);
+            pref.BodyFamily = family;
+            FontChanged();
+            return family;
+        }
+        public void RemoveImportedFont(string family) {
+            AppFonts.Remove(family);
+            if (string.Equals(pref.BodyFamily, family, StringComparison.OrdinalIgnoreCase)) pref.BodyFamily = null;
+            FontChanged();
+        }
+        public IList<string> ImportedFonts { get { return AppFonts.Imported; } }
+        public string BodyFonts { get { return Fonts.Body(pref); } }
         static string Hex(string value) {
             string h = (value ?? "").Trim().TrimStart('#');
             return h.Length == 6 && h.All(Uri.IsHexDigit) ? "#" + h.ToUpperInvariant() : null;
@@ -343,13 +466,71 @@ namespace WRead {
             body.ColumnDefinitions[0].Width = new GridLength(left ? (w < 860 ? 190 : 220) : 0);
             body.ColumnDefinitions[2].Width = new GridLength(right ? (w < 860 ? 210 : 236) : 0);
             navPanel.IsVisible = left; settingsPanel.IsVisible = right;
-            topBar.IsVisible = statusBar.IsVisible = !fullScreen;
+            statusBar.IsVisible = !fullScreen;
+            Immersive();
+            // The search bar moves down out of the way of that button.
+            if (searchBar != null) searchBar.Margin = new Thickness(0, fullScreen ? 54 : 10, 24, 16);
             QueueRender();
         }
-        void ToggleFullScreen() {
+        public void ToggleFullScreen() {
             fullScreen = !fullScreen;
             WindowState = fullScreen ? WindowState.FullScreen : WindowState.Normal;
             Panels();
+        }
+        public bool IsFullScreen { get { return fullScreen; } }
+        public bool ExitFullScreenShown { get { return exitFullButton != null && exitFullButton.IsVisible; } }
+        // The self-test moves a pretend pointer; the real one, wherever it is, is then ignored.
+        public bool IgnoreRealPointer;
+        public bool TopBarShown { get { return topBar.IsVisible; } }
+        public bool PageBarShown { get { return toolbar.IsVisible; } }
+
+        // ---------- Immersive full screen ----------
+        // As in the Windows app: full screen hides the top bar, the page bar and the status bar. Moving the pointer to
+        // the top or bottom edge brings the top bar or the page bar back over the page, and moving away hides it again.
+        bool topShown, bottomShown;
+        void Immersive() {
+            if (topBar == null || toolbar == null || chromeLayer == null) return;
+            var topParent = topBar.Parent as Panel;
+            var wanted = fullScreen ? (Panel)chromeLayer : rootDock;
+            if (topParent != wanted) {
+                topParent?.Children.Remove(topBar);
+                if (fullScreen) { topBar.VerticalAlignment = VerticalAlignment.Top; chromeLayer.Children.Add(topBar); }
+                else { topBar.VerticalAlignment = VerticalAlignment.Stretch; rootDock.Children.Insert(0, topBar); }
+            }
+            // The page bar lies over the bottom of the page instead of taking a row of its own.
+            Grid.SetRow(toolbar, fullScreen ? 0 : 1);
+            toolbar.VerticalAlignment = fullScreen ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
+            if (!fullScreen) topShown = bottomShown = false;
+            topBar.IsVisible = !fullScreen || topShown;
+            toolbar.IsVisible = !fullScreen || bottomShown;
+            if (exitFullButton != null) exitFullButton.IsVisible = fullScreen && !topShown;
+        }
+        // Where the pointer is in the window, by height; also called by the self-test.
+        public void PointerAt(double y) {
+            if (!fullScreen || restOpen) return;
+            double h = Bounds.Height;
+            bool top = y <= 10 || (topShown && y <= topBar.Bounds.Height);
+            bool bottom = y >= h - 10 || (bottomShown && y >= h - toolbar.Bounds.Height) || (pageEntry != null && pageEntry.IsFocused);
+            if (top == topShown && bottom == bottomShown) return;
+            topShown = top; bottomShown = bottom;
+            Immersive();
+        }
+        public void ClickExitFullScreen() { exitFullButton.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent)); }
+        // Full screen hides the title bar with its close button, so the corner has one of its own.
+        Button exitFullButton;
+        Control BuildExitFullScreen() {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            row.Children.Add(IconShape(Icons.Close, 12, () => pal.Ink));
+            var label = Plain("", 12); relabel.Add(() => label.Text = Text.L("退出全屏  Esc", "Exit full screen  Esc"));
+            row.Children.Add(label);
+            exitFullButton = Flat(row, ToggleFullScreen);
+            exitFullButton.IsVisible = false; exitFullButton.Opacity = .55;
+            exitFullButton.HorizontalAlignment = HorizontalAlignment.Right; exitFullButton.VerticalAlignment = VerticalAlignment.Top;
+            exitFullButton.Margin = new Thickness(0, 10, 14, 0);
+            exitFullButton.PointerEntered += delegate { exitFullButton.Opacity = 1; };
+            exitFullButton.PointerExited += delegate { exitFullButton.Opacity = .55; };
+            relabel.Add(() => { exitFullButton.Background = B(pal.Surface); exitFullButton.BorderBrush = B(pal.Line); });
+            return exitFullButton;
         }
 
         // Applies the theme to everything built so far.
@@ -376,42 +557,6 @@ namespace WRead {
         public int TabCount { get { return tabs.Count; } }
         public int CurrentTab { get { return tabs.IndexOf(tab); } }
         public IEnumerable<string> TabTitles { get { return tabs.Select(t => t.Book.Title); } }
-
-        void ExportMenu(Button button) {
-            if (book == null || book.IsSample) { PickFiles(); return; }
-            var source = book.Key;
-            var menu = new ContextMenu();
-            foreach (var format in new[] { BookFormat.Epub, BookFormat.Txt, BookFormat.Pdf }) {
-                var item = new MenuItem { Header = format.ToString().ToUpperInvariant() };
-                item.Click += async delegate { await ExportBook(source, format); };
-                menu.Items.Add(item);
-            }
-            menu.Open(button);
-        }
-        async Task ExportBook(string source, BookFormat format) {
-            try {
-                var settings = new ConvertSettings();
-                var conversion = await Conversion.Open(source);
-                var suggested = conversion.OutputPath(format, Path.GetDirectoryName(source));
-                var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions {
-                    Title = Text.L("格式转换", "Convert"), SuggestedFileName = Path.GetFileName(suggested),
-                    DefaultExtension = Conversion.Extension(format).TrimStart('.'), ShowOverwritePrompt = true
-                });
-                if (file == null) return;
-                string target = file.TryGetLocalPath();
-                if (target == null || Path.GetFullPath(target).Equals(source, StringComparison.OrdinalIgnoreCase)
-                    || !Path.GetExtension(target).Equals(Conversion.Extension(format), StringComparison.OrdinalIgnoreCase))
-                    throw new IOException(Text.L("请另选对应格式的输出文件。", "Choose a different file with the selected extension."));
-                await Task.Run(() => {
-                    var font = format == BookFormat.Pdf ? PdfFontChoice.Find(0) : null;
-                    if (format == BookFormat.Pdf && font == null)
-                        throw new IOException(Text.L("找不到可嵌入的字体。", "No embeddable font found."));
-                    conversion.Cut(settings.Rule, 0);
-                    conversion.Save(target, format, settings, null, font);
-                });
-                status.Text = Text.L("已保存 ", "Saved ") + target;
-            } catch (Exception ex) { await Message(Text.L("转换失败", "Conversion failed"), ex.Message); }
-        }
 
         async void PickFiles() {
             var options = new FilePickerOpenOptions {
@@ -473,6 +618,7 @@ namespace WRead {
         }
         void Activate(DocTab next) {
             if (tab != null && tabs.Contains(tab)) tab.Page = page;
+            LeaveStyle();
             tab = next;
             SetBook(next.Book);
             StyleTabs();
@@ -522,15 +668,19 @@ namespace WRead {
             record = pref.Recent.FirstOrDefault(h => string.Equals(h.Path, book.Key, StringComparison.OrdinalIgnoreCase));
             if (record != null) pref.Recent.Remove(record); else record = new History { Path = book.Key };
             record.Title = book.Title; pref.Recent.Insert(0, record);
+            EnterStyle();
             if (tab != null && tab.Book == book && tab.Page >= 0) page = Math.Max(0, Math.Min(book.Count - 1, tab.Page));
             else page = pref.Remember ? Math.Max(0, Math.Min(book.Count - 1, record.Page)) : 0;
             marks = false;
             record.Marks.RemoveAll(n => n < 0 || n >= book.Count);
+            record.Notes.RemoveAll(note => !record.Marks.Contains(note.Page));
             Title = book.Title + " · WRead";
             sideTitle.Text = book.Title;
             cover.Child = new TextBlock { Text = book.IsSample ? "WRead" : book.Type, Foreground = Brushes.White, FontFamily = new FontFamily("Georgia"), FontSize = book.IsSample ? 10 : 12, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
             ClearSearch(false);
             UpdateTimer();
+            // The settings panel shows this book's layout when it has its own.
+            RefreshSettings();
             BuildNavList(); Render(); UpdateStatus(); ShowWordCount(); SaveSoon();
             if (SearchOpen) RunSearch(false);
         }
@@ -569,7 +719,7 @@ namespace WRead {
             if (book == null) return;
             updatingNav = true;
             var items = new List<NavItem>();
-            if (marks) foreach (int n in record.Marks.OrderBy(x => x)) items.Add(new NavItem { Page = n, Number = (n + 1).ToString(), Label = book.IsPdf ? PageName(n) : book.Pages[n].Heading });
+            if (marks) foreach (int n in record.Marks.OrderBy(x => x)) items.Add(new NavItem { Page = n, Number = (n + 1).ToString(), Label = BookmarkLabel(n) });
             else for (int n = 0; n < book.Count; n++) {
                 if (!book.IsPdf && !book.Pages[n].StartsChapter) continue;
                 items.Add(new NavItem { Page = n, Number = (items.Count + 1).ToString("00"), Label = book.IsPdf ? PageName(n) : book.Pages[n].Heading });
@@ -594,7 +744,8 @@ namespace WRead {
             updatingNav = false;
         }
         public void ToggleMark() {
-            if (!record.Marks.Remove(page)) record.Marks.Add(page);
+            if (!record.Marks.Remove(page)) AddBookmark();
+            else record.Notes.RemoveAll(note => note.Page == page);
             if (marks) BuildNavList();
             UpdateStatus(); SaveSoon();
         }
@@ -622,7 +773,7 @@ namespace WRead {
         void SaveSoon() { saveTimer.Stop(); saveTimer.Start(); }
         void Save() {
             if (record != null && pref.Remember) record.Page = page;
-            try { pref.Save(); } catch (Exception ex) { if (status != null) status.Text = Text.L("阅读记录保存失败 · ", "Could not save reading progress · ") + ex.Message; }
+            try { SavePreferences(); } catch (Exception ex) { if (status != null) status.Text = Text.L("阅读记录保存失败 · ", "Could not save reading progress · ") + ex.Message; }
         }
 
         // ---------- Keys ----------
@@ -634,6 +785,7 @@ namespace WRead {
             bool typing = focused != null && !focused.IsReadOnly;
             if (e.Key == Key.Escape && restOpen) CloseRest(true);
             else if (e.Key == Key.Escape && SearchOpen) CloseSearch();
+            else if (e.Key == Key.Escape && selActive) ClearSelection();
             else if (e.Key == Key.Escape && fullScreen) ToggleFullScreen();
             else if ((command || commandShift) && e.Key == Key.Tab) NextTab(commandShift ? -1 : 1);
             else if (command && e.Key == Key.W) CloseTab(CurrentTab);
@@ -642,11 +794,16 @@ namespace WRead {
             else if (commandShift && e.Key == Key.G) FindNext(-1);
             else if (command && e.Key == Key.O) PickFiles();
             else if (command && e.Key == Key.D) ToggleMark();
+            else if (command && e.Key == Key.C && !typing && selActive) _ = CopySelection();
+            else if (command && e.Key == Key.A && !typing && book != null) SelectPage(page);
             else if (command && (e.Key == Key.OemPlus || e.Key == Key.Add)) ChangeZoom(10);
             else if (command && (e.Key == Key.OemMinus || e.Key == Key.Subtract)) ChangeZoom(-10);
             else if (command && (e.Key == Key.D0 || e.Key == Key.NumPad0)) SetZoom(0);
             else if (e.Key == Key.F11 || (e.KeyModifiers == (KeyModifiers.Meta | KeyModifiers.Control) && e.Key == Key.F)) ToggleFullScreen();
             // Arrow keys, Home and End move through the search results while the list has the cursor.
+            else if (e.Key == Key.F8) ToggleScroll();
+            else if ((e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Left) || (command && e.Key == Key.OemOpenBrackets)) Travel(true);
+            else if ((e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Right) || (command && e.Key == Key.OemCloseBrackets)) Travel(false);
             else if (typing || ResultsFocused) return;
             else if (e.Key == Key.Right || (pref.Layout != 0 && e.Key == Key.PageDown)) Go(page + Step);
             else if (e.Key == Key.Left || (pref.Layout != 0 && e.Key == Key.PageUp)) Go(page - Step);
