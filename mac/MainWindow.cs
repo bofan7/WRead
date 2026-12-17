@@ -7,6 +7,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -106,6 +107,7 @@ namespace WRead {
             var restore = new List<string>();
             if (pref.Remember) restore.AddRange((pref.Tabs ?? new List<string>()).Where(File.Exists));
             Opened += async delegate {
+                StyleCaption(this);
                 await Restore(restore);
                 await Open(files.Where(File.Exists));
             };
@@ -538,6 +540,7 @@ namespace WRead {
             pal = Palette.For(pref);
             // The native title bar follows the window's variant: dark on dark paper, so no white bar above the page.
             RequestedThemeVariant = pal.Dark ? Avalonia.Styling.ThemeVariant.Dark : Avalonia.Styling.ThemeVariant.Light;
+            if (IsVisible) StyleCaption(this);
             ApplyPaletteResources(); ApplyListStyles();
             foreach (var a in relabel.ToList()) a();
             StyleTabs(); StyleNavTabs(); UpdateStatus(); ShowReadingTime(); RestStyle(); SearchStyle();
@@ -575,6 +578,18 @@ namespace WRead {
             await Open(items.Select(i => i.TryGetLocalPath()).Where(p => p != null && File.Exists(p)).ToList());
         }
         public async Task Open(IEnumerable<string> paths) { foreach (var p in paths.ToList()) await Load(p); }
+
+        async Task PasteOpen() {
+            if (Clipboard == null) return;
+            string[] paths;
+            try {
+                var files = await Clipboard.TryGetFilesAsync();
+                paths = files == null || !files.Any()
+                    ? (await Clipboard.TryGetTextAsync() ?? "").Split('\r', '\n').Select(line => line.Trim().Trim('"')).ToArray()
+                    : files.Select(file => file.TryGetLocalPath()).ToArray();
+            } catch (System.Runtime.InteropServices.ExternalException) { return; }
+            await Open(paths.Where(File.Exists));
+        }
 
         public async Task<bool> Load(string path) {
             string key; try { key = Path.GetFullPath(path); } catch { key = path; }
@@ -689,6 +704,9 @@ namespace WRead {
 
         void RecentMenu() {
             var menu = new ContextMenu();
+            var library = new MenuItem { Header = Text.L("本地书架", "Library") };
+            library.Click += delegate { Shelf(); };
+            menu.Items.Add(library);
             foreach (var h in pref.Recent.Where(x => x.Path != "@field-notes").Take(15)) {
                 string p = h.Path;
                 var item = new MenuItem { Header = h.Title }; ToolTip.SetTip(item, p);
@@ -700,6 +718,47 @@ namespace WRead {
             sample.Click += delegate { ++openVersion; OpenTab(Book.Sample(), true); };
             menu.Items.Add(sample);
             menu.Open(navPanel);
+        }
+
+        async void Shelf() {
+            StopScrolling();
+            string prompt = Text.L("搜索书名或路径", "Search title or path");
+            var search = new TextBox { Watermark = prompt, Margin = new Thickness(0, 0, 0, 8) };
+            Avalonia.Automation.AutomationProperties.SetName(search, prompt);
+            var list = new ListBox { Background = B(pal.Surface), Foreground = B(pal.Ink) };
+            var panel = new DockPanel { Margin = new Thickness(14) };
+            DockPanel.SetDock(search, Dock.Top);
+            panel.Children.Add(search);
+            panel.Children.Add(list);
+            var dialog = new Window {
+                Title = Text.L("本地书架", "Library"), Width = 480, Height = 390, Content = panel,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B(pal.Surface),
+                RequestedThemeVariant = RequestedThemeVariant, FontFamily = FontFamily, ShowInTaskbar = false
+            };
+            ApplyPaletteResources(dialog.Resources);
+            void Filter() {
+                list.Items.Clear();
+                foreach (var entry in pref.Recent) {
+                    if (entry.Path == "@field-notes" || !(entry.Title + " " + entry.Path).Contains(search.Text ?? "", StringComparison.OrdinalIgnoreCase)) continue;
+                    var row = new ListBoxItem { Content = entry.Title + "   ·   " + (entry.Page + 1), Tag = entry.Path };
+                    ToolTip.SetTip(row, entry.Path);
+                    row.DoubleTapped += delegate { dialog.Close(entry.Path); };
+                    list.Items.Add(row);
+                }
+                if (list.Items.Count > 0) list.SelectedIndex = 0;
+            }
+            Filter();
+            search.TextChanged += delegate { Filter(); };
+            dialog.Opened += delegate { search.Focus(); };
+            dialog.AddHandler(KeyDownEvent, (s, e) => {
+                if (e.Key == Key.Escape) dialog.Close();
+                else if (e.Key == Key.Enter && list.SelectedItem is ListBoxItem item) dialog.Close(item.Tag);
+                else if (e.Key == Key.Down && search.IsFocused) list.Focus();
+                else return;
+                e.Handled = true;
+            }, RoutingStrategies.Tunnel);
+            string path = await dialog.ShowDialog<string>(this);
+            if (path != null) await Load(path);
         }
 
         async Task Message(string title, string text) {
@@ -784,15 +843,23 @@ namespace WRead {
             var focused = FocusManager?.GetFocusedElement() as TextBox;
             bool typing = focused != null && !focused.IsReadOnly;
             if (e.Key == Key.Escape && restOpen) CloseRest(true);
+            else if (e.Key == Key.Escape && AutoScrolling) StopScrolling();
             else if (e.Key == Key.Escape && SearchOpen) CloseSearch();
             else if (e.Key == Key.Escape && selActive) ClearSelection();
             else if (e.Key == Key.Escape && fullScreen) ToggleFullScreen();
             else if ((command || commandShift) && e.Key == Key.Tab) NextTab(commandShift ? -1 : 1);
-            else if (command && e.Key == Key.W) CloseTab(CurrentTab);
+            else if (command && (e.Key == Key.W || e.Key == Key.F4)) CloseTab(CurrentTab);
             else if (command && e.Key == Key.F) OpenSearch();
+            else if (e.Key == Key.F3 && (e.KeyModifiers & ~KeyModifiers.Shift) == 0) {
+                if (SearchOpen) FindNext(e.KeyModifiers == KeyModifiers.Shift ? -1 : 1);
+                else OpenSearch();
+            }
             else if (command && e.Key == Key.G) FindNext(1);
             else if (commandShift && e.Key == Key.G) FindNext(-1);
             else if (command && e.Key == Key.O) PickFiles();
+            else if (command && e.Key == Key.V && !typing) _ = PasteOpen();
+            else if (command && e.Key == Key.L) Shelf();
+            else if (commandShift && e.Key == Key.D) EditNote();
             else if (command && e.Key == Key.D) ToggleMark();
             else if (command && e.Key == Key.C && !typing && selActive) _ = CopySelection();
             else if (command && e.Key == Key.A && !typing && book != null) SelectPage(page);
@@ -805,6 +872,11 @@ namespace WRead {
             else if ((e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Left) || (command && e.Key == Key.OemOpenBrackets)) Travel(true);
             else if ((e.KeyModifiers == KeyModifiers.Alt && e.Key == Key.Right) || (command && e.Key == Key.OemCloseBrackets)) Travel(false);
             else if (typing || ResultsFocused) return;
+            else if (e.Key == Key.Escape && settingsOpen) { settingsOpen = false; Panels(); }
+            else if (pref.Layout == 0 && (e.Key == Key.PageDown || e.Key == Key.PageUp || e.Key == Key.Up || e.Key == Key.Down)) {
+                double distance = e.Key == Key.Up || e.Key == Key.Down ? 48 : viewer.Viewport.Height * .9;
+                ScrollBy(e.Key == Key.Up || e.Key == Key.PageUp ? -distance : distance);
+            }
             else if (e.Key == Key.Right || (pref.Layout != 0 && e.Key == Key.PageDown)) Go(page + Step);
             else if (e.Key == Key.Left || (pref.Layout != 0 && e.Key == Key.PageUp)) Go(page - Step);
             else if (e.Key == Key.Home) Go(0);

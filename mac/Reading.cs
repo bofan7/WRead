@@ -459,6 +459,11 @@ namespace WRead {
         }
         public void OpenSearch() {
             searchBar.IsVisible = true;
+            if (selActive && selAnchor.Page == selFocus.Page && Math.Abs(selAnchor.Index - selFocus.Index) <= 100) {
+                string term = SelectedText;
+                if (!string.IsNullOrWhiteSpace(term) && !term.Contains('\n') && !term.Contains('\r'))
+                    searchBox.Text = term.Trim();
+            }
             searchBox.Focus(); searchBox.SelectAll();
             if (searchedQuery != searchBox.Text || searchedBook != book) RunSearch(false);
             ShowResults(true);

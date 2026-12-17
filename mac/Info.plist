@@ -5,8 +5,8 @@
   <key>CFBundleName</key><string>WRead</string>
   <key>CFBundleDisplayName</key><string>WRead</string>
   <key>CFBundleIdentifier</key><string>io.github.bofan7.wread</string>
-  <key>CFBundleVersion</key><string>1.1.0</string>
-  <key>CFBundleShortVersionString</key><string>1.1.0</string>
+  <key>CFBundleVersion</key><string>1.1.1</string>
+  <key>CFBundleShortVersionString</key><string>1.1.1</string>
   <key>CFBundleExecutable</key><string>WRead</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>WRead.icns</string>

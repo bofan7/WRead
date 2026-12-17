@@ -7,6 +7,8 @@ using System.Text;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 
@@ -72,6 +74,8 @@ namespace WRead {
                     bool chinese = found && face.TryGetGlyph('银', out glyph) && glyph != 0;
                     Check(found && chinese && (int)face.Weight <= 450, "font " + family + " -> " + (found ? face.FamilyName + " " + face.Weight : "missing") + (chinese ? ", has Chinese" : ", no Chinese"));
                 }
+                Check(new[] { "LXGW ZhiSong CL", "Source Han Serif CN", "LXGW WenKai" }.All(AppFonts.Has),
+                    "all three bundled Chinese font families are available");
                 Check(true, "KaiTi installed: " + Fonts.HasKai);
                 Check(true, "font buttons: " + string.Join(" / ", Fonts.Labels()) + "; installed: " + string.Join(", ", Avalonia.Media.FontManager.Current.SystemFonts.Select(f => f.Name).Where(n => n.Contains("Source") || n.Contains("Noto") || n.Contains("yyb"))));
                 string books = Path.Combine(folder, "books");
@@ -215,10 +219,24 @@ namespace WRead {
                 Check(w.TopBarShown && w.PageBarShown && !w.IsFullScreen, "leaving full screen brings the bars back");
                 w.Go(2); await Wait(300);
                 // Search: the matches are listed by chapter under the box, and the page stays put until one is chosen.
-                w.OpenSearch(); w.SearchText = "银杏"; await w.Search(false); await Wait(300);
+                var leaf = w.CurrentBook.Pages[2];
+                int startOfTerm = leaf.Heading.Length + 1 + leaf.Body.IndexOf("银杏", StringComparison.Ordinal);
+                w.Select(new TextSpot(2, startOfTerm), new TextSpot(2, startOfTerm + 2));
+                w.SearchText = "previous";
+                w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F,
+                    KeyModifiers = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control });
+                await Until(() => w.Results.Count == 24);
+                Check(w.SearchText == "银杏", "Find uses the selected text");
+                w.ClearSelection();
                 Check(w.SearchOpen && w.ResultsShown && w.Results.Count == 24 && w.Results.Count(r => r.Chapter != null) == 4 && w.CurrentPage == 2
                     && w.SearchCountText == Text.L("24 个结果", "24 results"), "search lists the matches by chapter without moving: " + w.SearchCountText + ", page " + (w.CurrentPage + 1));
                 Shot(w, folder, "mac-search");
+                w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F3 });
+                await Wait(200);
+                Check(w.SearchCountText == "13 / 24", "F3 starts on the current page");
+                w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.F3, KeyModifiers = KeyModifiers.Shift });
+                await Wait(200);
+                Check(w.SearchCountText == "12 / 24", "Shift+F3 goes to the previous result");
                 w.ShowResult(18); await Wait(300);
                 Check(w.CurrentPage == 3 && !w.ResultsShown && w.SearchCountText == "19 / 24" && w.MarkedBlocks > 0, "choosing a result goes to it and marks the matches: " + w.SearchCountText + ", page " + (w.CurrentPage + 1));
                 int beforeSearch = 2;
@@ -316,7 +334,11 @@ namespace WRead {
                 // The format converter: it finds the chapters by the rule, they are renamed and folded together by
                 // hand in its list, and the edited chapters are what each format is written with.
                 w.Settings.Converter = new ConvertSettings();
+                w.Settings.Theme = 2; w.SetLanguage(false); await Wait(250);
                 await w.OpenConverter(paths[0]); await Until(() => !w.Splitting, 4000);
+                Check(w.ConverterWindow.ActualThemeVariant == Avalonia.Styling.ThemeVariant.Dark
+                    && w.ConverterWindow.Resources.ContainsKey("ButtonForegroundDisabled"),
+                    "night converter uses dark controls and the reading palette");
                 var splitFound = w.ConverterChapters;
                 Check(w.ConverterOpen && splitFound.Count == 4 && splitFound[0] == "第一章 秋天的折扇", "the converter finds the chapters: " + string.Join(" | ", splitFound));
                 w.SetChapterMode(ChapterMode.Length, 2); await w.ResplitAsync();
@@ -354,18 +376,40 @@ namespace WRead {
                     Check(ok, "the converter writes " + format + " with the edited chapters: " + detail + " (" + w.ConvertStatusText + ")");
                 }
                 w.CloseConverter(); await Wait(300);
+                w.Settings.Theme = 0; w.SetLanguage(false); await Wait(250);
                 Check(!w.ConverterOpen, "the converter closes");
                 Check(ReadingTimer.Format(TimeSpan.FromMinutes(65)) == "1 小时 05 分", "reading time format");
 
                 // PDF text: the exported PDF has real text, which is searched, marked and selected over the drawn page.
                 string pdfOut = Path.Combine(books, "roundtrip.pdf");
+                foreach (var input in new[] { pdfOut, Path.Combine(books, "roundtrip.epub") }) {
+                    var source = await Conversion.Open(input);
+                    source.Cut(settings.Rule, 0);
+                    foreach (var outputFormat in new[] { BookFormat.Txt, BookFormat.Epub, BookFormat.Pdf }) {
+                        if (Path.GetExtension(input) == Conversion.Extension(outputFormat)) continue;
+                        var output = Path.Combine(books, "from-" + Path.GetExtension(input).TrimStart('.') + Conversion.Extension(outputFormat));
+                        source.Save(output, outputFormat, settings, null, outputFormat == BookFormat.Pdf ? PdfFontChoice.Find(0) : null);
+                        var convertedBook = await Book.Open(output);
+                        if (convertedBook.IsPdf) await convertedBook.PdfTextRead;
+                        Check(convertedBook.Find("银杏", 1).Count > 0, Path.GetExtension(input) + " to " + outputFormat + " preserves Chinese text");
+                    }
+                }
                 if (File.Exists(pdfOut)) {
                     await w.Open(new[] { pdfOut }); await Wait(600);
                     await w.CurrentBook.PdfTextRead; await Wait(600);
                     // The book may open where an earlier run left it; the check is made on the first page.
                     w.Go(0); await Wait(600);
                     Check(w.CurrentBook.IsPdf && w.CurrentBook.PdfHasText && w.PdfTextShown(0), "PDF text is read and laid over the page: " + w.PageParts(0) + " (" + w.CurrentBook.Title + ", pdf " + w.CurrentBook.IsPdf + ", text " + w.CurrentBook.PdfHasText + ", page " + (w.CurrentPage + 1) + ", tabs " + w.TabCount + ", active " + w.IsActive + ")");
-                    w.OpenSearch(); w.SearchText = "银杏"; await w.Search(false); await Wait(300);
+                    // The cover contains only the title. Select a word on a page of the actual chapter.
+                    var target = w.CurrentBook.Find("银杏", 1).Single();
+                    w.Go(target.Page); await Wait(500);
+                    w.Select(new TextSpot(target.Page, target.Start), new TextSpot(target.Page, target.Start + 2));
+                    Check(w.SelectedText == "银杏", "PDF selection uses the chapter text");
+                    int beforeFind = w.CurrentPage;
+                    w.SearchText = "previous";
+                    w.OpenSearch(); await Until(() => w.Results.Count > 0);
+                    Check(w.SearchText == "银杏" && w.ResultsShown && w.CurrentPage == beforeFind, "PDF Find lists the selected text without jumping");
+                    w.ClearSelection();
                     int pdfHits = w.Results.Count;
                     w.ShowResult(0); await Wait(500);
                     Check(pdfHits > 0 && w.SearchCountText.StartsWith("1 / "), "PDF search finds the text: " + w.SearchCountText);
@@ -399,6 +443,33 @@ namespace WRead {
                 long inkAfter = InkOnScreen(w);
                 if (inkBefore >= 0) Check(inkAfter > inkBefore * .9, "the page's text is still drawn after the selection is cleared: " + inkAfter + " dark pixels, " + inkBefore + " before");
                 Shot(w, folder, "mac-formatted");
+                string tex = Path.Combine(books, "公式.tex");
+                File.WriteAllText(tex, @"\documentclass{article}
+\begin{document}
+\section{测试}
+行内公式 $a^2+b^2=c^2$。
+\[\frac{1}{2}+\sqrt{x}\]
+\end{document}");
+                await w.Open(new[] { tex });
+                await Until(() => w.PageParts(0).Contains("formulas 2"));
+                Check(w.CurrentBook.Key == tex && w.PageParts(0).Contains("formulas 2"), "standalone LaTeX renders inline and display math");
+                Shot(w, folder, "mac-latex");
+                var shortcut = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+                w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.L, KeyModifiers = shortcut });
+                await Until(() => w.OwnedWindows.Count > 0);
+                var library = w.OwnedWindows.Single();
+                library.GetVisualDescendants().OfType<TextBox>().Single().Text = "草木手记.txt";
+                await Wait(250);
+                var shelf = library.GetVisualDescendants().OfType<ListBox>().Single();
+                Check(shelf.Items.Count == 1 && (string)((ListBoxItem)shelf.SelectedItem).Tag == paths[0], "library filters recent books by file name");
+                library.Close();
+                await Wait(250);
+                if (OperatingSystem.IsWindows()) {
+                    await w.Clipboard.SetTextAsync("\"" + paths[0] + "\"");
+                    w.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.V, KeyModifiers = shortcut });
+                    await Until(() => w.CurrentBook.Key == paths[0]);
+                    Check(w.CurrentBook.Key == paths[0], "Ctrl+V opens a quoted file path");
+                }
             } catch (Exception ex) {
                 Check(false, "unexpected error: " + ex);
             }

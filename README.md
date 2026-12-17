@@ -68,20 +68,20 @@
   - 带文字层的 PDF 也能转成 TXT 或 EPUB，会自动去掉页眉页码、把断行接成段落；扫描版 PDF 不行。
 - **多标签**：每本书一个标签，像 IDE 一样在顶部切换；关闭程序后下次打开会恢复。
 - **目录与书签**：左侧显示章节目录（PDF 显示页码），可以给任意一页加书签。
-- **全文搜索**：除 PDF 外的所有格式都能全文搜索。结果按章节列出所在的句子，点击结果才跳转，所有结果高亮。
+- **全文搜索**：支持带文字层的 PDF。选中单行文字后按 Ctrl+F（macOS 为 ⌘F）会直接搜索选词，按章节列出匹配，选择结果后才跳转。
 - **三种布局**：连续滚动、单页、双页；缩放 25%–400%，或自动适合页宽、整页。
 - **阅读主题**：日间、暖纸、夜间，可自定义背景色和文字色，PDF 也会跟着变色，夜间插图会调暗。窗口标题栏随主题变色，夜间不再有一条刺眼的白边（Windows 11 精确取色，Windows 10 和 macOS 夜间变为深色）。
-- **字体**：宋体、黑体、楷体，可调字号和行距。macOS 自带的楷体（Kaiti SC）需要先在“字体册”里下载，没下载时用宋体代替。
-- **复制文字**：选中正文复制，Windows 版可以跨页拖动选择。
+- **字体**：内置霞鹜致宋、思源宋体和霞鹜文楷，可在阅读设置中导入或移除 TTF、OTF、TTC 字体。
+- **复制文字**：可跨页选择和复制正文，包括有文字层的 PDF。
 - **今日阅读时间**：只在打开了书、窗口在前台时计时，每天凌晨 2 点重新计算，可关闭。
 - **护眼提醒**：每连续阅读 30 分钟，提醒你看向远处 20 秒，带倒计时，可关闭。
 - **中文 / English**：右上角的 `EN` / `中` 按钮切换界面语言，默认中文。
 - **记住进度**：每本书记住读到的位置。
-- **轻量**：Windows 版是一个约 680 KB 的 exe，不需要安装，不带任何第三方库。图片看到时才读取，闲置时不占用 CPU。
+- **本地书架**：按 Ctrl+L（macOS 为 ⌘L）按书名或路径筛选阅读记录，回车打开。
 
-Windows 版可在阅读设置中调整正文宽度和段落间距，勾选「本书独立排版」单独保存字体、字号、行距、段距、宽度、布局和缩放。F11 进入沉浸阅读，将鼠标移到屏幕上沿或下沿可唤出工具栏。
+可在阅读设置中调整正文宽度和段落间距，勾选「本书独立排版」单独保存字体、字号、行距、段距、宽度、布局和缩放。F11 进入沉浸阅读，将鼠标移到屏幕上沿或下沿可唤出工具栏。
 
-macOS 版支持标题、粗体、斜体、引用和代码等基础样式。打开文档后点击「格式转换」，选择 EPUB、TXT 或 PDF 并指定保存位置。完整图文排版、公式渲染和章节编辑目前由 Windows 版提供。
+Windows 和 macOS 共用图文排版、公式渲染和章节编辑功能。
 
 ### 怎么用
 
@@ -90,17 +90,17 @@ macOS 版支持标题、粗体、斜体、引用和代码等基础样式。打�
 - **目录**：点左侧章节跳转；切到“书签”查看加过书签的页。
 - **搜索**：按 Ctrl+F（macOS 为 ⌘F），输入要找的词，搜索框下方按章节列出所有结果，阅读位置不变；点击结果（或按 ↓ 选择后按 Enter）跳到该处。F3 / Shift+F3（macOS 为 ⌘G / ⌘⇧G）下一个、上一个。
 - **阅读设置**：点右上角“阅读设置”，调整主题、布局、字体、字号、行距，以及计时和护眼提醒的开关。
-- **格式转换**（Windows）：点右上角“格式转换”，正在读的书会自动放进来，也可以把文件拖到右侧。选章节规则，在右侧检查章节、改名或合并，选输出格式后点“转换为 …”。默认保存在源文件旁边；勾选“完成后在 WRead 中打开”会直接打开转好的书。按 Esc 关闭。
+- **格式转换**：点右上角“格式转换”，正在读的书会自动放进来，也可以把文件拖入转换窗口。选章节规则，在右侧检查章节、改名或合并，选输出格式后点“转换为 …”。默认保存在源文件旁边；勾选“完成后在 WRead 中打开”会直接打开转好的书。按 Esc 关闭。
 
 #### 快捷键
 
 | 操作 | Windows | macOS |
 |---|---|---|
 | 打开文件 | Ctrl+O | ⌘O |
-| 返回 / 前进（目录、页码、搜索跳转） | Alt+← / Alt+→ | — |
-| 书签备注和摘录 | Ctrl+Shift+D 或右键星标 | — |
-| 本地书架 | Ctrl+L | — |
-| 自动滚动（连续布局） | F8 | — |
+| 返回 / 前进（目录、页码、搜索跳转） | Alt+← / Alt+→ | ⌘[ / ⌘] |
+| 书签备注和摘录 | Ctrl+Shift+D 或右键星标 | ⌘⇧D |
+| 本地书架 | Ctrl+L | ⌘L |
+| 自动滚动（连续布局） | F8 | F8 |
 | 切换标签 | Ctrl+Tab / Ctrl+Shift+Tab | ⌃Tab / ⌃⇧Tab |
 | 关闭标签 | Ctrl+W、鼠标中键 | ⌘W、鼠标中键 |
 | 搜索 | Ctrl+F，F3 / Shift+F3 | ⌘F，⌘G / ⌘⇧G |
@@ -175,20 +175,20 @@ After that it opens like any other app.
   - PDFs with a text layer can be turned into TXT or EPUB: running headers and page numbers are dropped and broken lines are joined into paragraphs. Scanned PDFs cannot be converted.
 - **Tabs**: one tab per book, switched along the top like an IDE, and reopened next time.
 - **Contents and bookmarks**: chapters on the left (page numbers for PDF), and a bookmark on any page.
-- **Search**: full-text search in every format except PDF. Matches are listed by chapter with their sentence, and the reader only moves when you click one. Every match is highlighted.
+- **Search**: select a single line of text and press Ctrl+F (⌘F on macOS) to list matches by chapter without moving. PDFs with a text layer are searchable too.
 - **Three layouts**: continuous scrolling, single page, two-page spread; zoom from 25% to 400%, or fit width or the whole page.
 - **Themes**: day, sepia and night, with your own paper and text colours. PDF pages are recoloured too, and pictures are dimmed at night. The window's title bar takes the theme's colour, so there is no bright white strip above the page at night (exact colours on Windows 11; a dark title bar at night on Windows 10 and macOS).
-- **Fonts**: serif (Song), sans (Hei) and Kai, with adjustable size and line spacing. On macOS, Kaiti SC has to be downloaded in Font Book first; until then Song is used.
-- **Copy text**: select and copy; on Windows a selection can run across pages.
+- **Fonts**: LXGW ZhiSong, Source Han Serif and LXGW WenKai come with the app. Import or remove TTF, OTF and TTC fonts in Reading settings.
+- **Copy text**: select and copy across pages, including PDFs with a text layer.
 - **Reading time today**: counted only while a book is open and the window is in front, starting again at 2:00 each day. It can be turned off.
 - **Eye-rest reminder**: after 30 minutes of reading, a reminder to look into the distance for 20 seconds, with a countdown. It can be turned off.
 - **中文 / English**: the `EN` / `中` button at the top right switches the interface language. Chinese is the default.
 - **Reading position**: each book remembers where you were.
-- **Light**: the Windows app is a single exe of about 680 KB, with nothing to install and no third-party libraries. Pictures are read only when they are shown, and the app uses no CPU while idle.
+- **Library**: press Ctrl+L (⌘L on macOS) to filter recent books by title or path. Press Enter to open a book.
 
-On Windows, adjust text width and paragraph spacing in Reading settings. Enable “Layout for this book” to save typography, layout and zoom separately. In full screen, move the pointer to the top or bottom edge to reveal the controls.
+Adjust text width and paragraph spacing in Reading settings. Enable “Layout for this book” to save typography, layout and zoom separately. In full screen, move the pointer to the top or bottom edge to reveal the controls.
 
-On macOS, headings, bold, italic, quotes and code have basic formatting. Open a document and choose Convert to save an EPUB, TXT or PDF. Full image layout, formula rendering and chapter editing are available on Windows.
+Windows and macOS share the same rich layout, formula rendering and chapter editor.
 
 ### How to use
 
@@ -197,17 +197,17 @@ On macOS, headings, bold, italic, quotes and code have basic formatting. Open a 
 - **Contents**: click a chapter on the left to jump to it; switch to Bookmarks to see your bookmarked pages.
 - **Search**: press Ctrl+F (⌘F on macOS) and type a word. Every match is listed by chapter under the box while your reading position stays put. Click a result (or press ↓, then Enter) to go there. F3 / Shift+F3 (⌘G / ⌘⇧G on macOS) go to the next and previous match.
 - **Settings**: click Settings at the top right for theme, layout, font, text size and line spacing, and to turn reading time and the eye-rest reminder on or off.
-- **Convert** (Windows): click Convert at the top right. The book you are reading is put in, or you can drop a file on the right. Choose a chapter rule, check the chapters on the right (rename or merge them), choose the output format and click Convert to …. Books are saved next to the source file by default; with "Open in WRead when done" ticked, the new book opens straight away. Esc closes the converter.
+- **Convert**: click Convert at the top right. The book you are reading is put in, or you can drop a file into the converter. Choose a chapter rule, check the chapters on the right (rename or merge them), choose the output format and click Convert to …. Books are saved next to the source file by default; with "Open in WRead when done" ticked, the new book opens straight away. Esc closes the converter.
 
 #### Keyboard shortcuts
 
 | Action | Windows | macOS |
 |---|---|---|
 | Open files | Ctrl+O | ⌘O |
-| Back / forward after a jump | Alt+← / Alt+→ | — |
-| Bookmark note and excerpt | Ctrl+Shift+D or right-click the star | — |
-| Local library | Ctrl+L | — |
-| Auto-scroll in continuous layout | F8 | — |
+| Back / forward after a jump | Alt+← / Alt+→ | ⌘[ / ⌘] |
+| Bookmark note and excerpt | Ctrl+Shift+D or right-click the star | ⌘⇧D |
+| Local library | Ctrl+L | ⌘L |
+| Auto-scroll in continuous layout | F8 | F8 |
 | Switch tabs | Ctrl+Tab / Ctrl+Shift+Tab | ⌃Tab / ⌃⇧Tab |
 | Close tab | Ctrl+W, middle click | ⌘W, middle click |
 | Search | Ctrl+F, F3 / Shift+F3 | ⌘F, ⌘G / ⌘⇧G |

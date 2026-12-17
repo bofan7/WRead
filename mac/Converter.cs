@@ -49,8 +49,12 @@ namespace WRead {
             splitTimer.Tick -= SplitTick; splitTimer.Tick += SplitTick;
             var w = new Window {
                 Title = Text.L("格式转换", "Convert"), Width = 1000, Height = 680, MinWidth = 760, MinHeight = 480,
-                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B(pal.Surface), FontFamily = FontFamily, ShowInTaskbar = false
+                WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B(pal.Surface), FontFamily = FontFamily, ShowInTaskbar = false,
+                RequestedThemeVariant = RequestedThemeVariant
             };
+            // The palette's control colours: without them a disabled button, text boxes and check boxes keep Fluent's light-theme colours at night.
+            ApplyPaletteResources(w.Resources);
+            w.Opened += delegate { StyleCaption(w); };
             // At most the screen's working area, as for the main window.
             var screen = Screens?.Primary;
             if (screen != null) { w.Height = Math.Min(w.Height, screen.WorkingArea.Height / screen.Scaling * .9 - 40); w.Width = Math.Min(w.Width, screen.WorkingArea.Width / screen.Scaling * .94); }
@@ -96,7 +100,13 @@ namespace WRead {
                 var p = e.Data.GetFiles()?.Select(f => f.TryGetLocalPath()).FirstOrDefault(x => x != null);
                 if (p != null) await LoadConversion(p);
             });
-            w.KeyDown += (s, e) => { if (e.Key == Key.Escape) { w.Close(); e.Handled = true; } };
+            w.KeyDown += (s, e) => {
+                if (e.Key == Key.Escape) { w.Close(); e.Handled = true; }
+                if (e.Key == Key.O && (e.KeyModifiers == KeyModifiers.Control || e.KeyModifiers == KeyModifiers.Meta)) {
+                    pick.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                    e.Handled = true;
+                }
+            };
             w.Closed += delegate { converter = null; splitTimer.Stop(); SaveSoon(); };
             converter = w;
             BuildOptions();

@@ -14,6 +14,23 @@ namespace WRead {
         readonly List<Action> relabel = new List<Action>();
         Palette pal;
 
+        [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+        static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+        // Windows 11 can match the caption to the exact palette, beyond the light/dark window variant.
+        void StyleCaption(Window window) {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)) return;
+            var handle = window.TryGetPlatformHandle();
+            if (handle == null) return;
+            void SetColor(int attribute, Color color) {
+                int rgb = color.R | (color.G << 8) | (color.B << 16);
+                DwmSetWindowAttribute(handle.Handle, attribute, ref rgb, sizeof(int));
+            }
+            SetColor(34, pal.Line);
+            SetColor(35, pal.Surface);
+            SetColor(36, pal.Ink);
+        }
+
         IBrush B(Color c) { return new SolidColorBrush(c); }
         IBrush Faded(Color c, double opacity) { return new SolidColorBrush(c, opacity); }
 
@@ -118,8 +135,9 @@ namespace WRead {
         }
 
         // Fluent's own button colours, replaced with the palette so hovering looks like the Windows app.
-        void ApplyPaletteResources() {
-            var r = Resources;
+        // Also given the converter's window, which is a separate window and does not inherit these.
+        void ApplyPaletteResources(IResourceDictionary r = null) {
+            r = r ?? Resources;
             r["ButtonBackgroundPointerOver"] = B(pal.Well);
             r["ButtonBackgroundPressed"] = B(pal.Tint);
             r["ButtonBorderBrushPointerOver"] = B(pal.Accent);
