@@ -153,7 +153,7 @@ namespace WRead {
                 viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + Math.Max(-60, Math.Min(60, over * .6))));
                 ExtendSelection();
             };
-            var menu = new ContextMenu();
+            var menu = ReaderMenu();
             var copy = new MenuItem { InputGesture = new KeyGesture(Key.C, KeyModifiers.Control) };
             var all = new MenuItem { InputGesture = new KeyGesture(Key.A, KeyModifiers.Control) };
             relabel.Add(() => { copy.Header = Text.L("复制", "Copy"); all.Header = Text.L("全选本页", "Select this page"); });

@@ -16,6 +16,10 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 
 namespace WRead {
+    public partial class Preferences {
+        public int UiScale = 100;
+    }
+
     public sealed class NavItem {
         public int Page { get; set; }
         public string Number { get; set; }
@@ -51,6 +55,8 @@ namespace WRead {
         StackPanel tabStrip;
         Border topBar, statusBar, navPanel, settingsPanel;
         Grid body;
+        Border navGrip;
+        const double NavMin = 160, NavMax = 520, NavHide = 100;
         ListBox navList;
         TextBlock sideTitle, bookMeta, status, readingTime, meterText, noMarks, pageTotal;
         TextBox pageEntry;
@@ -62,6 +68,7 @@ namespace WRead {
             Lang.English = pref.Language == "en";
             pref.Theme = Math.Max(0, Math.Min(2, pref.Theme));
             pref.Layout = Math.Max(0, Math.Min(2, pref.Layout));
+            if (!(pref.NavWidth >= NavMin && pref.NavWidth <= NavMax)) pref.NavWidth = 0;
             pref.FontSize = Math.Max(13, Math.Min(30, pref.FontSize));
             if (!(pref.LineHeight >= 1.35 && pref.LineHeight <= 2.4)) pref.LineHeight = 1.85;
             Array.Resize(ref pref.PaperColors, 3); Array.Resize(ref pref.TextColors, 3);
@@ -77,7 +84,11 @@ namespace WRead {
                 Icon = new WindowIcon(ms);
             }
             pal = Palette.For(pref);
-            Content = Build();
+            pref.UiScale = Math.Clamp(pref.UiScale, 80, 150);
+            interfaceHost.Child = Build();
+            Content = interfaceHost;
+            ApplyUiScale();
+            Panels();
             Restyle();
 
             DragDrop.SetAllowDrop(this, true);
@@ -136,10 +147,45 @@ namespace WRead {
         protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
             base.OnPropertyChanged(change);
             if (change.Property == WindowStateProperty) UpdateTimer();
-            if (change.Property == BoundsProperty && body != null) QueueRender();
+            if (change.Property == BoundsProperty && navGrip != null) Panels();
         }
 
         // ---------- Layout ----------
+        readonly LayoutTransformControl interfaceHost = new LayoutTransformControl();
+        readonly LayoutTransformControl pageHostScale = new LayoutTransformControl();
+        double UiFactor => pref.UiScale / 100.0;
+        double UiWidth => (Bounds.Width > 0 ? Bounds.Width : Width) / UiFactor;
+        Button uiSize;
+        bool preferSettings;
+
+        Control ScaledDialog(Control content) => new LayoutTransformControl {
+            Child = content, LayoutTransform = new ScaleTransform(UiFactor, UiFactor)
+        };
+
+        void ApplyUiScale() {
+            // Keep the viewport in physical window units so document zoom, selection and scrolling
+            // use the same coordinates at every interface size.
+            interfaceHost.LayoutTransform = new ScaleTransform(UiFactor, UiFactor);
+            pageHostScale.LayoutTransform = new ScaleTransform(1 / UiFactor, 1 / UiFactor);
+            uiSize.Content = pref.UiScale + "%";
+        }
+
+        public void SetUiScale(int percent) {
+            pref.UiScale = Math.Clamp(percent, 80, 150);
+            ApplyUiScale();
+            preferSettings = settingsPanel.IsVisible;
+            Panels();
+            SaveSoon();
+        }
+
+        ContextMenu ReaderMenu() {
+            var menu = new ContextMenu();
+            menu.Opening += delegate {
+                foreach (var item in menu.Items.OfType<MenuItem>()) item.FontSize = 14 * UiFactor;
+            };
+            return menu;
+        }
+
         Control Build() {
             var root = new DockPanel();
             topBar = new Border { BorderThickness = new Thickness(0, 0, 0, 1), Padding = new Thickness(16, 0), Height = 58 };
@@ -157,6 +203,9 @@ namespace WRead {
             var reading = BuildReading(); Grid.SetColumn(reading, 1);
             settingsPanel = BuildSettings(); Grid.SetColumn(settingsPanel, 2);
             body.Children.Add(navPanel); body.Children.Add(reading); body.Children.Add(settingsPanel);
+            navGrip = BuildNavGrip();
+            Grid.SetColumnSpan(navGrip, 2);
+            body.Children.Add(navGrip);
             root.Children.Add(body);
             relabel.Add(() => {
                 topBar.Background = B(pal.Surface); topBar.BorderBrush = B(pal.Line);
@@ -182,7 +231,7 @@ namespace WRead {
             relabel.Add(() => name.Foreground = B(pal.Ink));
             left.Children.Add(name);
             left.Children.Add(Rule(0, 0)); ((Border)left.Children[left.Children.Count - 1]).Width = 1; ((Border)left.Children[left.Children.Count - 1]).Height = 20;
-            left.Children.Add(Glyph(Icons.Menu, () => { navOpen = !navOpen; Panels(); }, "NavTip"));
+            left.Children.Add(Glyph(Icons.Menu, () => { navOpen = !navPanel.IsVisible; preferSettings = false; Panels(); }, "NavTip"));
             g.Children.Add(left);
 
             tabStrip = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -199,13 +248,17 @@ namespace WRead {
             relabel.Add(() => { open.Background = B(pal.Tint); open.Foreground = B(pal.Accent); });
             right.Children.Add(open);
             right.Children.Add(Flat(Label("Convert"), () => { _ = OpenConverter(); }, "ConvertTip"));
-            SizeChanged += delegate {
-                name.IsVisible = Bounds.Width >= 850;
+            topBar.SizeChanged += delegate {
+                name.IsVisible = topBar.Bounds.Width >= 850;
                 foreach (var button in right.Children.OfType<Button>())
                     if (button.Content is StackPanel row && row.Children.Count == 2)
-                        row.Children[1].IsVisible = Bounds.Width >= 1050;
+                        row.Children[1].IsVisible = topBar.Bounds.Width >= 1050;
             };
-            right.Children.Add(Flat(IconText(Icons.Settings, "Settings"), () => { settingsOpen = !settingsOpen; Panels(); }, "SettingsTip"));
+            right.Children.Add(Flat(IconText(Icons.Settings, "Settings"), () => {
+                settingsOpen = !settingsPanel.IsVisible;
+                preferSettings = settingsOpen;
+                Panels();
+            }, "SettingsTip"));
             right.Children.Add(Flat(IconText(Icons.Full, "Full"), ToggleFullScreen, "FullTip"));
             Grid.SetColumn(right, 2); g.Children.Add(right);
             return g;
@@ -318,6 +371,22 @@ namespace WRead {
             DockPanel.SetDock(close, Dock.Right); headRow.Children.Add(close);
             var head = Label("Settings", 17); head.FontWeight = FontWeight.SemiBold; headRow.Children.Add(head);
             s.Children.Add(headRow);
+
+            var uiRow = new DockPanel { Margin = new Thickness(0, 0, 0, 14) };
+            var uiButtons = new StackPanel { Orientation = Orientation.Horizontal };
+            uiButtons.Children.Add(Glyph(Icons.Minus, () => SetUiScale(pref.UiScale - 10), "Smaller", 11));
+            uiSize = Flat("", () => SetUiScale(100), "Reset");
+            uiSize.FontSize = 12;
+            uiSize.Padding = new Thickness(3, 4);
+            uiSize.MinWidth = 44;
+            uiButtons.Children.Add(uiSize);
+            uiButtons.Children.Add(Glyph(Icons.Plus, () => SetUiScale(pref.UiScale + 10), "Larger", 11));
+            DockPanel.SetDock(uiButtons, Dock.Right);
+            uiRow.Children.Add(uiButtons);
+            var uiLabel = Plain("", 13, true);
+            relabel.Add(() => uiLabel.Text = Text.L("界面字号", "UI size"));
+            uiRow.Children.Add(uiLabel);
+            s.Children.Add(uiRow);
 
             s.Children.Add(Section("Theme"));
             s.Children.Add(Options(() => new[] { Text.L("日间", "Day"), Text.L("暖纸", "Sepia"), Text.L("夜间", "Night") }, () => pref.Theme, n => { pref.Theme = n; Restyle(); SaveSoon(); }));
@@ -460,12 +529,59 @@ namespace WRead {
             return h.Length == 6 && h.All(Uri.IsHexDigit) ? "#" + h.ToUpperInvariant() : null;
         }
 
+        Border BuildNavGrip() {
+            // Keep the grip in the body so it can still capture the pointer when the sidebar collapses.
+            var grip = new Border {
+                Name = "NavGrip", Width = 10, HorizontalAlignment = HorizontalAlignment.Left,
+                Background = Brushes.Transparent, Cursor = new Cursor(StandardCursorType.SizeWestEast)
+            };
+            IPointer drag = null;
+            double offset = 0, previousWidth = 0;
+            grip.PointerPressed += (s, e) => {
+                if (drag != null || !e.GetCurrentPoint(grip).Properties.IsLeftButtonPressed) return;
+                offset = e.GetPosition(body).X - (navPanel.IsVisible ? navPanel.Bounds.Width : 0);
+                previousWidth = pref.NavWidth;
+                drag = e.Pointer;
+                drag.Capture(grip);
+                e.Handled = true;
+            };
+            grip.PointerMoved += (s, e) => {
+                if (drag != e.Pointer) return;
+                double width = e.GetPosition(body).X - offset;
+                navOpen = width >= NavHide;
+                preferSettings = false;
+                pref.NavWidth = navOpen ? Math.Clamp(width, NavMin, NavLimit(body.Bounds.Width)) : previousWidth;
+                Panels();
+                e.Handled = true;
+            };
+            grip.PointerReleased += (s, e) => {
+                if (drag != e.Pointer || e.InitialPressMouseButton != MouseButton.Left) return;
+                drag.Capture(null);
+                e.Handled = true;
+            };
+            grip.PointerCaptureLost += (s, e) => {
+                if (drag != e.Pointer) return;
+                drag = null;
+                SaveSoon();
+            };
+            return grip;
+        }
+
+        double NavLimit(double width) {
+            double settings = settingsOpen && width >= 980 ? 236 : 0;
+            return Math.Clamp(width - settings - 360, NavMin, NavMax);
+        }
+
         // Shows or hides the side panels; narrow windows keep only one of them.
         void Panels() {
-            double w = Bounds.Width > 0 ? Bounds.Width : Width;
-            if (w < 980 && navOpen && settingsOpen) settingsOpen = false;
+            double w = UiWidth;
             bool left = navOpen && !fullScreen, right = settingsOpen && !fullScreen;
-            body.ColumnDefinitions[0].Width = new GridLength(left ? (w < 860 ? 190 : 220) : 0);
+            if (w < 980 && left && right) { left = !preferSettings; right = preferSettings; }
+            double preferred = pref.NavWidth > 0 ? pref.NavWidth : (w < 860 ? 190 : 220);
+            double navWidth = left ? Math.Min(preferred, NavLimit(w)) : 0;
+            body.ColumnDefinitions[0].Width = new GridLength(navWidth);
+            navGrip.Margin = new Thickness(Math.Max(0, navWidth - navGrip.Width / 2), 0, 0, 0);
+            navGrip.IsVisible = !fullScreen;
             body.ColumnDefinitions[2].Width = new GridLength(right ? (w < 860 ? 210 : 236) : 0);
             navPanel.IsVisible = left; settingsPanel.IsVisible = right;
             statusBar.IsVisible = !fullScreen;
@@ -474,9 +590,13 @@ namespace WRead {
             if (searchBar != null) searchBar.Margin = new Thickness(0, fullScreen ? 54 : 10, 24, 16);
             QueueRender();
         }
+        WindowState beforeFullScreen;
         public void ToggleFullScreen() {
+            // Capture before the native resize can clamp the scroll offset.
+            resizePlace ??= CurrentPlace();
+            if (!fullScreen) beforeFullScreen = WindowState;
             fullScreen = !fullScreen;
-            WindowState = fullScreen ? WindowState.FullScreen : WindowState.Normal;
+            WindowState = fullScreen ? WindowState.FullScreen : beforeFullScreen;
             Panels();
         }
         public bool IsFullScreen { get { return fullScreen; } }
@@ -511,8 +631,8 @@ namespace WRead {
         public void PointerAt(double y) {
             if (!fullScreen || restOpen) return;
             double h = Bounds.Height;
-            bool top = y <= 10 || (topShown && y <= topBar.Bounds.Height);
-            bool bottom = y >= h - 10 || (bottomShown && y >= h - toolbar.Bounds.Height) || (pageEntry != null && pageEntry.IsFocused);
+            bool top = y <= 10 || (topShown && y <= topBar.Bounds.Height * UiFactor);
+            bool bottom = y >= h - 10 || (bottomShown && y >= h - toolbar.Bounds.Height * UiFactor) || (pageEntry != null && pageEntry.IsFocused);
             if (top == topShown && bottom == bottomShown) return;
             topShown = top; bottomShown = bottom;
             Immersive();
@@ -703,7 +823,7 @@ namespace WRead {
         static string PageName(int n) { return Text.L("第 " + (n + 1) + " 页", "Page " + (n + 1)); }
 
         void RecentMenu() {
-            var menu = new ContextMenu();
+            var menu = ReaderMenu();
             var library = new MenuItem { Header = Text.L("本地书架", "Library") };
             library.Click += delegate { Shelf(); };
             menu.Items.Add(library);
@@ -731,7 +851,7 @@ namespace WRead {
             panel.Children.Add(search);
             panel.Children.Add(list);
             var dialog = new Window {
-                Title = Text.L("本地书架", "Library"), Width = 480, Height = 390, Content = panel,
+                Title = Text.L("本地书架", "Library"), Width = 480 * UiFactor, Height = 390 * UiFactor, Content = ScaledDialog(panel),
                 WindowStartupLocation = WindowStartupLocation.CenterOwner, Background = B(pal.Surface),
                 RequestedThemeVariant = RequestedThemeVariant, FontFamily = FontFamily, ShowInTaskbar = false
             };
@@ -768,7 +888,8 @@ namespace WRead {
             var stack = new StackPanel { Margin = new Thickness(22) };
             stack.Children.Add(new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, Foreground = B(pal.Ink) });
             stack.Children.Add(ok);
-            dialog.Content = stack;
+            dialog.Width *= UiFactor;
+            dialog.Content = ScaledDialog(stack);
             await dialog.ShowDialog(this);
         }
 

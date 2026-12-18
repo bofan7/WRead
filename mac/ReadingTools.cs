@@ -242,8 +242,8 @@ namespace WRead {
             var save = new Avalonia.Controls.Button { Content = Text.L("保存", "Save"), Background = B(pal.Tint), Foreground = B(pal.Accent), Padding = new Thickness(14, 6), HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Right, IsDefault = false };
             panel.Children.Add(save);
             noteDialog = new Avalonia.Controls.Window {
-                Title = Text.L("书签备注", "Bookmark note"), Width = 420, SizeToContent = Avalonia.Controls.SizeToContent.Height, CanResize = false,
-                WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.CenterOwner, Background = B(pal.Surface), Content = panel, ShowInTaskbar = false
+                Title = Text.L("书签备注", "Bookmark note"), Width = 420 * UiFactor, SizeToContent = Avalonia.Controls.SizeToContent.Height, CanResize = false,
+                WindowStartupLocation = Avalonia.Controls.WindowStartupLocation.CenterOwner, Background = B(pal.Surface), Content = ScaledDialog(panel), ShowInTaskbar = false
             };
             var dialog = noteDialog;
             save.Click += delegate { dialog.Close(true); };

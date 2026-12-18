@@ -56,7 +56,8 @@ namespace WRead {
             viewer.AddHandler(PointerWheelChangedEvent, (s, e) => {
                 if (e.KeyModifiers == KeyModifiers.Control || e.KeyModifiers == KeyModifiers.Meta) { ChangeZoom(e.Delta.Y > 0 ? 10 : -10); e.Handled = true; }
             }, Avalonia.Interactivity.RoutingStrategies.Tunnel);
-            grid.Children.Add(viewer);
+            pageHostScale.Child = viewer;
+            grid.Children.Add(pageHostScale);
             grid.Children.Add(BuildSearchBar());
             grid.Children.Add(BuildExitFullScreen());
             WireSelection();
@@ -85,12 +86,15 @@ namespace WRead {
             bar.Children.Add(markButton);
             bar.Children.Add(Divider());
             bar.Children.Add(Glyph(Icons.Full, ToggleFullScreen, "FullBarTip"));
-            toolbar.Child = bar;
+            toolbar.Child = new Viewbox { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Child = bar };
             Grid.SetRow(toolbar, 1);
             grid.Children.Add(toolbar);
             var rest = BuildRest(); Grid.SetRowSpan(rest, 2);
             grid.Children.Add(rest);
-            renderTimer.Tick += delegate { renderTimer.Stop(); Render(); };
+            renderTimer.Tick += delegate {
+                renderTimer.Stop();
+                if (book != null) Render(resizePlace ?? CurrentPlace());
+            };
             return grid;
         }
         Border Divider() {
@@ -102,8 +106,11 @@ namespace WRead {
         void QueueRender() { renderTimer.Stop(); renderTimer.Start(); }
 
         // Builds the pages for the current layout. Continuous reading uses a virtualising list, so long books stay quick.
-        void Render() {
+        ReadingPlace resizePlace;
+        void Render(ReadingPlace place = null) {
+            resizePlace = null;
             if (book == null || viewer == null) return;
+            if (place != null) page = place.Page;
             bodies.Clear(); headings.Clear(); pdfLayers.Clear(); pdfCache.Clear();
             int keep = page;
             if (pref.Layout == 0) {
@@ -115,7 +122,7 @@ namespace WRead {
                 };
                 pageHost = null;
                 viewer.Content = pageList;
-                Jump(keep);
+                Jump(keep, place?.Offset ?? 0);
             } else {
                 pageList = null;
                 var host = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(16, 21, 16, 14), Spacing = 12 };
@@ -123,6 +130,9 @@ namespace WRead {
                 pageHost = host;
                 viewer.Content = host;
                 viewer.Offset = new Vector(0, 0);
+                if (place != null && place.Offset > 0) Dispatcher.UIThread.Post(() => {
+                    if (pageHost == host) viewer.Offset = new Vector(0, place.Offset * viewer.Extent.Height);
+                }, DispatcherPriority.Loaded);
             }
             UpdateStatus();
         }
@@ -295,6 +305,7 @@ namespace WRead {
         }
 
         public void Go(int dest) {
+            resizePlace = null;
             if (book == null) return;
             page = Math.Max(0, Math.Min(book.Count - 1, dest));
             if (pref.Remember) record.Page = page;
@@ -304,8 +315,7 @@ namespace WRead {
         // Scrolls continuous pages so the page's top is at the top of the reading area.
         // A list that was just made (after a change of width, size or zoom) has no layout yet and ignores the first
         // ScrollIntoView, which left the reading area at the top of the book; so this tries again until the page is there.
-        void Jump(int n) { Jump(n, 0); }
-        void Jump(int n, int attempt) {
+        void Jump(int n, double offset = 0, int attempt = 0) {
             if (pageList == null) return;
             var list = pageList;
             suppressScroll++;
@@ -315,8 +325,9 @@ namespace WRead {
                     if (list != pageList) return;
                     var c = list.ContainerFromIndex(n);
                     var at = c == null ? null : c.TranslatePoint(new Point(0, 0), viewer);
-                    if (at == null) { if (attempt < 5) Jump(n, attempt + 1); return; }
-                    viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + at.Value.Y - (n == 0 ? 21 : 8)));
+                    if (at == null) { if (attempt < 5) Jump(n, offset, attempt + 1); return; }
+                    double top = offset > 0 ? -offset * c.Bounds.Height : (n == 0 ? 21 : 8);
+                    viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + at.Value.Y - top));
                 } finally { Dispatcher.UIThread.Post(() => suppressScroll--, DispatcherPriority.Background); }
             }, DispatcherPriority.Loaded);
         }
@@ -330,7 +341,7 @@ namespace WRead {
         }
         public void SetZoom(int value) { pref.Zoom = value; Render(); SaveSoon(); }
         void ZoomMenu() {
-            var menu = new ContextMenu();
+            var menu = ReaderMenu();
             Action<string, int> add = (label, z) => { var i = new MenuItem { Header = label }; i.Click += delegate { SetZoom(z); }; menu.Items.Add(i); };
             add(Text.L("自动 (⌘0)", "Automatic (⌘0)"), 0); add(Text.L("适合页宽", "Fit width"), -1); add(Text.L("适合整页", "Fit page"), -2);
             menu.Items.Add(new Separator());

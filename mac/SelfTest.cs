@@ -47,6 +47,28 @@ namespace WRead {
             return dark;
         }
         static async Task Wait(int ms) { await Task.Delay(ms); Dispatcher.UIThread.RunJobs(); }
+        static async Task CheckNavDrag(MainWindow w) {
+            var grip = w.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "NavGrip");
+            Point Center() => grip.TranslatePoint(new Rect(grip.Bounds.Size).Center, w).Value;
+            var start = Center();
+            Check(w.InputHitTest(start) == grip, "chapter divider receives pointer input");
+            using var pointer = new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true);
+            var down = new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed);
+            grip.RaiseEvent(new PointerPressedEventArgs(grip, pointer, w, start, 0, down, KeyModifiers.None));
+            async Task Move(double x) {
+                grip.RaiseEvent(new PointerEventArgs(InputElement.PointerMovedEvent, grip, pointer, w,
+                    new Point(x, start.Y), 1, down, KeyModifiers.None));
+                await Wait(60);
+            }
+            await Move(300);
+            Check(pointer.Captured == grip && Math.Abs(Center().X - 300) < 2, "drag widens chapter sidebar");
+            await Move(50);
+            Check(Center().X < 10 && pointer.Captured == grip, "collapsed sidebar retains drag");
+            await Move(start.X);
+            var up = new PointerPointProperties(RawInputModifiers.None, PointerUpdateKind.LeftButtonReleased);
+            grip.RaiseEvent(new PointerReleasedEventArgs(grip, pointer, w, start, 2, up, KeyModifiers.None, MouseButton.Left));
+            Check(pointer.Captured == null && Math.Abs(Center().X - start.X) < 2, "drag restores sidebar and releases capture");
+        }
         static async Task Until(Func<bool> done, int ms = 4000) {
             var w = System.Diagnostics.Stopwatch.StartNew();
             while (!done() && w.ElapsedMilliseconds < ms) await Wait(40);
@@ -87,6 +109,23 @@ namespace WRead {
                 Check(!AppFonts.Embedded.Any() || (licenses.Contains("README.md") && licenses.Count >= 4),
                     "bundled fonts: " + string.Join(", ", AppFonts.Embedded) + "; licences: " + string.Join(", ", licenses));
                 Check(w.FitsScreen, "the window and its title bar fit the screen: " + w.Position + " " + w.FrameSize);
+                await CheckNavDrag(w);
+                int bodySize = w.Settings.FontSize, zoom = w.Settings.Zoom;
+                w.SetZoom(100);
+                w.SetUiScale(120);
+                await Wait(850);
+                var percent = w.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => (b.Content as string) == "120%");
+                var sampleText = w.GetVisualDescendants().OfType<PageText>().First();
+                double ScaleOf(Control c) => c.TranslatePoint(new Point(0,100), w).Value.Y - c.TranslatePoint(default, w).Value.Y;
+                Check(percent != null && Math.Abs(ScaleOf(percent)-120)<.1 && Math.Abs(ScaleOf(sampleText)-100)<.1
+                    && w.Settings.FontSize == bodySize && w.Settings.Zoom == 100, "UI size scales controls independently from page zoom");
+                Check(Preferences.Read(w.Settings.DirectoryPath).UiScale == 120, "saved UI size");
+                Shot(w, folder, "mac-ui-size");
+                if (percent != null) percent.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                else w.SetUiScale(100);
+                await Wait(250);
+                Check(w.Settings.UiScale == 100, "reset UI size");
+                w.SetZoom(zoom);
                 w.ToggleFullScreen(); await Wait(500);
                 Check(w.IsFullScreen && w.ExitFullScreenShown, "full screen shows an exit button in the corner");
                 w.ClickExitFullScreen(); await Wait(500);
@@ -107,6 +146,14 @@ namespace WRead {
                 // Back and forward: a jump from the contents remembers the place, also part-way down a page.
                 w.ScrollBy(120); await Wait(300);
                 int fromPage = w.CurrentPage; double fromOffset = w.PageOffset;
+                w.ToggleFullScreen(); await Wait(600);
+                Check(fromOffset > 0 && w.CurrentPage == fromPage && Math.Abs(w.PageOffset - fromOffset) < .005,
+                    $"full screen keeps the reading position: {fromOffset:F4} -> {w.PageOffset:F4}");
+                w.ScrollBy(90); await Wait(300);
+                fromPage = w.CurrentPage; fromOffset = w.PageOffset;
+                w.ClickExitFullScreen(); await Wait(600);
+                Check(fromOffset > 0 && w.CurrentPage == fromPage && Math.Abs(w.PageOffset - fromOffset) < .005,
+                    $"leaving full screen keeps the new reading position: {fromOffset:F4} -> {w.PageOffset:F4}");
                 w.JumpTo(3); await Wait(400);
                 Check(w.CurrentPage == 3 && w.CanTravel(true) && !w.CanTravel(false), "a jump can be gone back from");
                 w.Travel(true); await Wait(500);
