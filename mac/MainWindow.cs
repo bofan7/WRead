@@ -113,7 +113,8 @@ namespace WRead {
             clock.Start();
             Closed += delegate { Timer.Update(false); clock.Stop(); Save(); };
 
-            OpenTab(Book.Sample(), true);
+            // The welcome tab must not overwrite the saved session while books are loading.
+            OpenTab(Book.Sample(), true, persist: false);
             // Reopen last time's tabs, then any files given on start (from Finder or the command line).
             var restore = new List<string>();
             if (pref.Remember) restore.AddRange((pref.Tabs ?? new List<string>()).Where(File.Exists));
@@ -732,14 +733,14 @@ namespace WRead {
         async Task Restore(IList<string> paths) {
             int request = ++openVersion;
             foreach (var p in paths) {
-                try { OpenTab(await Book.Open(p), false); } catch { }
+                try { OpenTab(await Book.Open(p), false, persist: false); } catch { }
                 if (request != openVersion) return;
             }
             var recent = pref.Recent.Select(h => h.Path).ToList();
             var show = tabs.Where(t => !t.Book.IsSample).OrderBy(t => { int i = recent.FindIndex(p => string.Equals(p, t.Book.Key, StringComparison.OrdinalIgnoreCase)); return i < 0 ? int.MaxValue : i; }).FirstOrDefault();
             if (show != null) Activate(show);
         }
-        void OpenTab(Book next, bool show) {
+        void OpenTab(Book next, bool show, bool persist = true) {
             var open = tabs.FirstOrDefault(t => string.Equals(t.Book.Key, next.Key, StringComparison.OrdinalIgnoreCase));
             if (open == null) {
                 // The sample book is a welcome page: the first real document takes its place.
@@ -747,7 +748,7 @@ namespace WRead {
                 open = new DocTab { Book = next };
                 open.Header = TabHeader(open);
                 tabs.Add(open); tabStrip.Children.Add(open.Header);
-                SaveTabs();
+                if (persist) SaveTabs();
             }
             if (show || tab == null) Activate(open); else StyleTabs();
         }
@@ -766,9 +767,10 @@ namespace WRead {
             var closing = tabs[i];
             if (tabs.Count == 1) { if (closing.Book.IsSample) return; RemoveTab(closing); tab = null; OpenTab(Book.Sample(), true); return; }
             RemoveTab(closing);
+            SaveTabs();
             if (closing == tab) { tab = null; Activate(tabs[Math.Min(i, tabs.Count - 1)]); } else StyleTabs();
         }
-        void RemoveTab(DocTab t) { tabs.Remove(t); tabStrip.Children.Remove(t.Header); SaveTabs(); }
+        void RemoveTab(DocTab t) { tabs.Remove(t); tabStrip.Children.Remove(t.Header); }
         void SaveTabs() { pref.Tabs = tabs.Where(t => !t.Book.IsSample).Select(t => t.Book.Key).ToList(); SaveSoon(); }
         Border TabHeader(DocTab t) {
             var title = new TextBlock { Text = t.Book.Title, MaxWidth = 180, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center, FontSize = 13 };

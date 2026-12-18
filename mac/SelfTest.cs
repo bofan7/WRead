@@ -104,6 +104,18 @@ namespace WRead {
                 var paths = files.Length > 0 ? files : Fixtures(books);
                 await Wait(300);
                 Check(w.TabCount == 1 && w.CurrentBook.IsSample, "starts with the sample book");
+                var session = Path.Combine(folder, "session-" + Guid.NewGuid().ToString("N"));
+                var sessionWindow = new MainWindow(Preferences.Read(session), Array.Empty<string>());
+                sessionWindow.Show();
+                await sessionWindow.Open(paths.Take(2));
+                var lastBook = sessionWindow.CurrentBook.Key;
+                sessionWindow.Close();
+                var restoredWindow = new MainWindow(Preferences.Read(session), Array.Empty<string>());
+                restoredWindow.Show();
+                for (int i = 0; i < 100 && restoredWindow.CurrentBook.Key != lastBook; i++) await Wait(50);
+                Check(restoredWindow.TabCount == Math.Min(2, paths.Length) && restoredWindow.CurrentBook.Key == lastBook,
+                    "reopen saved tabs and resume the last active book");
+                restoredWindow.Close();
                 // Fonts built into the exe have their licences unpacked next to them.
                 var licenses = Directory.Exists(AppFonts.LicenseFolder) ? Directory.GetFiles(AppFonts.LicenseFolder).Select(Path.GetFileName).ToList() : new List<string>();
                 Check(!AppFonts.Embedded.Any() || (licenses.Contains("README.md") && licenses.Count >= 4),
