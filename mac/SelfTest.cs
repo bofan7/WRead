@@ -138,7 +138,10 @@ namespace WRead {
                 await Wait(250);
                 Check(w.Settings.UiScale == 100, "reset UI size");
                 w.SetZoom(zoom);
+                // A runner's pointer at the top edge reveals the toolbar and hides the corner button.
+                w.IgnoreRealPointer = true;
                 w.ToggleFullScreen(); await Wait(500);
+                w.PointerAt(w.Bounds.Height / 2);
                 Check(w.IsFullScreen && w.ExitFullScreenShown, "full screen shows an exit button in the corner");
                 w.ClickExitFullScreen(); await Wait(500);
                 Check(!w.IsFullScreen && !w.ExitFullScreenShown, "the exit button leaves full screen");
@@ -263,7 +266,6 @@ namespace WRead {
                 w.ToggleScroll(); double stopped = w.ScrollTop; await Wait(500);
                 Check(!w.AutoScrolling && Math.Abs(w.ScrollTop - stopped) < 1, "auto-scroll stops");
                 // Immersive full screen: no bars until the pointer reaches the top or bottom edge.
-                w.IgnoreRealPointer = true;
                 w.ToggleFullScreen(); await Wait(500);
                 bool hidden = !w.TopBarShown && !w.PageBarShown;
                 w.PointerAt(2); await Wait(200);
