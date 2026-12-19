@@ -85,6 +85,25 @@ namespace WRead {
         public static async Task<int> Run(MainWindow w, string folder, string[] files) {
             Directory.CreateDirectory(folder);
             log = new StreamWriter(Path.Combine(folder, "self-test.log"), false, new UTF8Encoding(false));
+            // --self-test <folder> --search-jump <book> <starting page> <query>
+            if (files.Length == 4 && files[0] == "--search-jump" && int.TryParse(files[2], out int startPage)) {
+                await w.Load(files[1]);
+                w.Settings.FontSize = 17;
+                w.SetZoom(170);
+                await Wait(500);
+                var hit = w.CurrentBook.Find(files[3], 1).First();
+                for (int i = 0; i < 3; i++) {
+                    w.Go(startPage - 1); await Wait(700);
+                    w.OpenSearch(); w.SearchText = files[3]; await w.Search(false); await Wait(350);
+                    Check(w.CurrentPage == startPage - 1 && w.ResultsShown, $"from page {startPage}, target {hit.Page+1}, results {w.Results.Count}");
+                    w.ShowResult(0);
+                    await Wait(1000);
+                    Check(w.CurrentMatchVisible && w.CurrentPage == hit.Page, $"at {w.PagesOnScreen}, page {w.CurrentPage+1}, visible {w.CurrentMatchVisible}");
+                    w.CloseSearch();
+                }
+                log.Close();
+                return failed;
+            }
             try {
                 Check(true, "WRead " + typeof(SelfTest).Assembly.GetName().Version + " on " + System.Runtime.InteropServices.RuntimeInformation.OSDescription + " " + System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture);
                 // Which fonts were chosen on macOS; each must be installed and give a regular-weight face for Chinese text.
@@ -301,6 +320,13 @@ namespace WRead {
                 w.ShowResult(18); await Wait(300);
                 Check(w.CurrentPage == 3 && !w.ResultsShown && w.SearchCountText == "19 / 24" && w.MarkedBlocks > 0, "choosing a result goes to it and marks the matches: " + w.SearchCountText + ", page " + (w.CurrentPage + 1));
                 int beforeSearch = 2;
+                foreach (int targetIndex in new[] { 1, 22, 7, 19, 13, 23 }) {
+                    w.ShowResult(0);
+                    w.ShowResult(targetIndex);
+                    await Wait(350);
+                    Check(w.CurrentPage == targetIndex / 6 && w.CurrentMatchVisible,
+                        "rapid search jumps reveal the last requested match " + targetIndex + " on page " + (w.CurrentPage + 1));
+                }
                 w.CloseSearch(); await Wait(100);
                 Check(w.MarkedBlocks == 0 && w.Results.Count == 0, "closing search clears the marks and the list");
                 w.Travel(true); await Wait(400);

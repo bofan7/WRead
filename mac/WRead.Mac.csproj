@@ -7,7 +7,7 @@
     <TargetFramework>net8.0</TargetFramework>
     <AssemblyName>WRead</AssemblyName>
     <RootNamespace>WRead</RootNamespace>
-    <Version>1.1.1</Version>
+    <Version>1.1.4</Version>
     <Nullable>disable</Nullable>
     <ImplicitUsings>disable</ImplicitUsings>
     <LangVersion>latest</LangVersion>

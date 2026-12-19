@@ -15,12 +15,11 @@ namespace WRead {
     public sealed class ThemeColors {
         public static readonly string[] Keys = { "Surface", "Ink", "Muted", "Line", "Accent", "Tint", "Well", "Desk", "Paper" };
         // Day and Sepia are taken from the WRead logo: wine red #6F212B on cream #FDF3E0, with warm neutrals.
-        // Night: blue-grey paper #1E272A with text #DDE5E6; the rest was worked out from them by For below,
-        // starting from the earlier green night palette, so its sage accent carries over.
+        // Night: blue-grey paper with a sage accent.
         public static readonly string[][] Presets = {
             new[] {"#FBF8F4","#2B2023","#76696B","#E7DDD8","#6F212B","#F4E4E3","#F3EDE8","#EDE6E0","#FFFDFA"},
             new[] {"#FBF4E7","#3A2A24","#7C6A5A","#E8D9C3","#7A2832","#F2DFD3","#F4EADA","#ECE1CE","#FDF3E0"},
-            new[] {"#172124","#DDE5E6","#B0BBBD","#2F4147","#B7D3B4","#2D3E31","#212F33","#0F181A","#1E272A"}
+            new[] {"#172124","#C2CDCE","#B0BBBD","#2F4147","#B7D3B4","#2D3E31","#212F33","#0F181A","#1E272A"}
         };
         // Positions in Keys.
         const int S = 0, I = 1, M = 2, Ln = 3, A = 4, T = 5, W = 6, D = 7, P = 8;

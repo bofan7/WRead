@@ -43,7 +43,7 @@ namespace WRead {
             }
         }
         readonly Dictionary<int, List<TextPart>> bodies = new Dictionary<int, List<TextPart>>();
-        int suppressScroll;
+        int suppressScroll, navigationVersion;
         double lastScale = 1;
         int Step { get { return pref.Layout == 2 ? 2 : 1; } }
         public const int MinZoom = 25, MaxZoom = 400;
@@ -108,6 +108,7 @@ namespace WRead {
         // Builds the pages for the current layout. Continuous reading uses a virtualising list, so long books stay quick.
         ReadingPlace resizePlace;
         void Render(ReadingPlace place = null) {
+            ++navigationVersion;
             resizePlace = null;
             if (book == null || viewer == null) return;
             if (place != null) page = place.Page;
@@ -305,6 +306,7 @@ namespace WRead {
         }
 
         public void Go(int dest) {
+            ++navigationVersion;
             resizePlace = null;
             if (book == null) return;
             page = Math.Max(0, Math.Min(book.Count - 1, dest));
@@ -317,12 +319,13 @@ namespace WRead {
         // ScrollIntoView, which left the reading area at the top of the book; so this tries again until the page is there.
         void Jump(int n, double offset = 0, int attempt = 0) {
             if (pageList == null) return;
+            int version = navigationVersion;
             var list = pageList;
             suppressScroll++;
             list.ScrollIntoView(n);
             Dispatcher.UIThread.Post(() => {
                 try {
-                    if (list != pageList) return;
+                    if (list != pageList || version != navigationVersion) return;
                     var c = list.ContainerFromIndex(n);
                     var at = c == null ? null : c.TranslatePoint(new Point(0, 0), viewer);
                     if (at == null) { if (attempt < 5) Jump(n, offset, attempt + 1); return; }
@@ -568,42 +571,79 @@ namespace WRead {
             ShowResults(false); SearchStatus();
             if (inList) viewer.Focus();
             var hit = hits[hitIndex];
-            bool shown = pref.Layout == 0 ? bodies.ContainsKey(hit.Page) || headings.ContainsKey(hit.Page) || pdfLayers.ContainsKey(hit.Page) : hit.Page >= page && hit.Page < page + Step;
-            if (!shown) Go(hit.Page);
+            ++navigationVersion;
+            // A distant ScrollIntoView reuses height estimates from the old viewport.
+            // Start a fresh list at the target instead of laying out intervening pages.
+            if (pageList != null && pageList.ContainerFromIndex(hit.Page) == null) {
+                renderTimer.Stop();
+                page = hit.Page;
+                if (pref.Remember) record.Page = page;
+                Render();
+                SyncNav(); SaveSoon();
+            } else if (renderTimer.IsEnabled) { renderTimer.Stop(); Render(); }
+            if (pageList == null && (hit.Page < page || hit.Page >= page + Step)) Go(hit.Page);
             MarkAll();
-            Dispatcher.UIThread.Post(() => ShowHit(hit), DispatcherPriority.Loaded);
+            RevealHit(hit, navigationVersion, searchVersion);
         }
-        void ShowHit(SearchHit hit) {
+
+        // Virtualized pages can be attached before their text has been arranged. Check the
+        // actual match after each scroll, and let a newer navigation supersede this one.
+        async void RevealHit(SearchHit hit, int version, int search) {
+            suppressScroll++;
+            try {
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+                for (int attempt = 0; attempt < 60; attempt++) {
+                    if (attempt > 0) await Task.Delay(25);
+                    if (version != navigationVersion || search != searchVersion || !SearchOpen || searchedQuery != searchBox.Text) return;
+                    var y = HitPosition(hit);
+                    if (y == null) {
+                        if (pageList != null && attempt % 4 == 0 && pageList.ContainerFromIndex(hit.Page) == null)
+                            pageList.ScrollIntoView(hit.Page);
+                        continue;
+                    }
+                    double height = viewer.Viewport.Height;
+                    if (y < height * .15 || y > height * .85) {
+                        double target = Math.Clamp(viewer.Offset.Y + y.Value - height * .35, 0, Math.Max(0, viewer.Extent.Height - height));
+                        if (Math.Abs(target - viewer.Offset.Y) > .5) {
+                            viewer.Offset = new Vector(viewer.Offset.X, target);
+                            continue;
+                        }
+                    }
+                    if (pageList != null && page != hit.Page) {
+                        page = hit.Page;
+                        if (pref.Remember) record.Page = page;
+                        SyncNav(); UpdateStatus(); SaveSoon();
+                    }
+                    return;
+                }
+            } finally { suppressScroll--; }
+        }
+
+        double? HitPosition(SearchHit hit) {
+            if (pageList != null) {
+                var container = pageList.ContainerFromIndex(hit.Page);
+                if (container == null || !container.IsArrangeValid || container.Bounds.Height <= 0) return null;
+            }
+            if (pdfLayers.TryGetValue(hit.Page, out var pdf))
+                return pdf.IsArrangeValid ? pdf.TranslatePoint(pdf.CharacterRect(hit.Start).TopLeft, viewer)?.Y : null;
             SelectableTextBlock block = null;
             int at0 = hit.Start;
             List<TextPart> parts;
-            PdfTextLayer pdf;
-            if (pdfLayers.TryGetValue(hit.Page, out pdf)) {
-                var where = pdf.TranslatePoint(pdf.CharacterRect(hit.Start).TopLeft, viewer);
-                if (where != null) ScrollToShow(where.Value.Y);
-                if (pref.Layout == 0 && hit.Page != page) { page = hit.Page; SyncNav(); UpdateStatus(); }
-                return;
-            }
             if (hit.InHeading) headings.TryGetValue(hit.Page, out block);
             else if (bodies.TryGetValue(hit.Page, out parts)) {
                 var part = parts.LastOrDefault(p => p.Start <= hit.Start) ?? parts.FirstOrDefault();
                 if (part != null) { block = part.Block; at0 = part.ToBlock(hit.Start - part.Start); }
             }
-            if (block == null || block.TextLayout == null) return;
+            if (block == null || !block.IsArrangeValid || block.Bounds.Height <= 0 || block.TextLayout == null) return null;
             var rect = block.TextLayout.HitTestTextPosition(at0);
-            var at = block.TranslatePoint(rect.TopLeft, viewer);
-            if (at == null) return;
-            double h = viewer.Viewport.Height, y = at.Value.Y;
-            ScrollToShow(y);
-            if (pref.Layout == 0 && hit.Page != page) { page = hit.Page; SyncNav(); UpdateStatus(); }
+            return block.TranslatePoint(rect.TopLeft, viewer)?.Y;
         }
-        // Scrolls so a point (y in the reading area) is a third of the way down, unless it is already well in view.
-        void ScrollToShow(double y) {
-            double h = viewer.Viewport.Height;
-            if (y >= h * .15 && y <= h * .85) return;
-            suppressScroll++;
-            viewer.Offset = new Vector(viewer.Offset.X, Math.Max(0, viewer.Offset.Y + y - h * .35));
-            Dispatcher.UIThread.Post(() => suppressScroll--, DispatcherPriority.Background);
+        internal bool CurrentMatchVisible {
+            get {
+                if (hitIndex < 0) return false;
+                var y = HitPosition(hits[hitIndex]);
+                return y >= 0 && y < viewer.Viewport.Height;
+            }
         }
         public void SearchStatus() {
             if (searchCount == null || book == null) return;
